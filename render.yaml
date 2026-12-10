@@ -1,16 +1,13 @@
 services:
   - type: web
-    name: poker-night-api
+    name: poker-night
     runtime: docker
     region: frankfurt
     plan: free
-    rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/v1/health
     autoDeployTrigger: checksPass
     envVars:
       - key: DATABASE_URL
-        sync: false
-      - key: CORS_ORIGINS
         sync: false

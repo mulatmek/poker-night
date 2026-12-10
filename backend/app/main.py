@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
@@ -7,16 +8,18 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 
 from app.api.routes import router
+from app.frontend import mount_frontend
 from app.realtime import stream
 
+service_url = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+default_origins = service_url or "http://localhost:5173,http://127.0.0.1:5173"
 origins = [
     origin.strip().rstrip("/")
-    for origin in os.environ.get(
-        "CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173",
-    ).split(",")
+    for origin in os.environ.get("CORS_ORIGINS", default_origins).split(",")
     if origin.strip()
 ]
+if service_url and service_url not in origins:
+    origins.append(service_url)
 if "*" in origins:
     raise ValueError("CORS_ORIGINS must contain explicit origins")
 
@@ -33,7 +36,10 @@ app.include_router(router)
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
+    if request.url.path.startswith("/assets/") and response.status_code in (200, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    else:
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -52,3 +58,7 @@ async def database_unavailable(_request: Request, _error: OperationalError):
 @app.websocket("/api/v1/games/{game_id}/ws")
 async def game_socket(websocket: WebSocket, game_id: str):
     await stream(websocket, game_id, origins)
+
+
+if frontend_dir := os.environ.get("FRONTEND_DIR"):
+    mount_frontend(app, Path(frontend_dir), service_url)

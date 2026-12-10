@@ -1,62 +1,30 @@
-# Free-tier deployment
+# Deploy Poker Night for free
 
-The documented configuration uses Render for FastAPI, Supabase for PostgreSQL, and Cloudflare Pages for the built frontend. Provider documentation was checked on December 11, 2026. Use free plans and leave payment methods unset.
+Run one **Render Free Web Service** for the web app, API, and WebSockets. Store game data in one **Supabase Free project**. The only value you enter in Render is the database connection string. Players share the generated `onrender.com` URL.
 
-| Service | Free configuration and limits |
-| --- | --- |
-| Render | One Free web service, with 750 Free instance hours per workspace each calendar month. The service sleeps after 15 minutes without inbound traffic. Allow roughly a minute for a cold start. Exceeding included quotas can suspend service. [Render free-tier documentation](https://render.com/docs/free) · [No-payment quickstart](https://render.com/docs/your-first-deploy) |
-| Supabase | One Free project. The allowance is two Free projects and 500 MB of database storage per project. Low activity over a week can pause a project. Restore it from the Supabase dashboard. [Pricing](https://supabase.com/pricing) · [Project pausing](https://supabase.com/docs/guides/platform/free-project-pausing) · [Billing controls](https://supabase.com/docs/guides/platform/manage-your-subscription) |
-| Cloudflare Pages | Free static hosting with a provider-generated `pages.dev` hostname and managed TLS. Pages documents a 500-build monthly allowance for the Free plan. [Pages signup](https://www.cloudflare.com/products/pages/) · [Pages limits](https://developers.cloudflare.com/pages/platform/limits/) |
+## 1. Create the database
 
-## 1. Pass CI
+1. Open Supabase and create a project on the **Free** plan. Save its database password privately.
+2. In **Connect**, select **Session pooler** and copy the PostgreSQL URI for port **5432**. This option works from IPv4 networks.
+3. Replace the password placeholder in the URI. URL-encode reserved characters in the password. Add `?sslmode=require`, or `&sslmode=require` if the URI already has query parameters. Keep the complete URI private.
 
-Push the repository to GitHub and confirm the `poker-night` check passes for the intended commit. Use the same commit for backend and frontend deployment. The first Render Blueprint deployment can start immediately, so complete this step before connecting it.
+[Supabase dashboard](https://supabase.com/dashboard) · [Database connection options](https://supabase.com/docs/guides/database/connecting-to-postgres)
 
-## 2. Provision Supabase PostgreSQL
+## 2. Deploy the app
 
-1. Create a Free project in an appropriate nearby region. Set a strong database password and save it privately.
-2. In **Connect**, select the **Session pooler** URI on port **5432**. Use this URI from Render for IPv4 compatibility. URL-encode reserved characters in the password.
-3. Add `?sslmode=require` to the URI, or `&sslmode=require` if it already has a query string. Store the resulting URL as Render's `DATABASE_URL`. For certificate and hostname verification, use `verify-full` with a trusted CA configured for your connection.
-4. Keep the `poker_night` schema out of Supabase's exposed Data API schemas. The application connects through PostgreSQL.
+1. Push the deployment files and wait for the `poker-night` GitHub check to pass on `main`.
+2. In Render, choose **New → Blueprint** and select the repository. The included `render.yaml` defines one Docker web service on the **Free** plan.
+3. Set **DATABASE_URL** to the complete Supabase URI and deploy. The web app and API use the same origin. Render supplies the HTTPS address and the container applies database migrations at startup.
+4. Open the `onrender.com` URL from Render. Create a disposable game, open the invite in a second browser session, and confirm a new purchase appears there without a refresh.
 
-[Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres)
+[Render dashboard](https://dashboard.render.com/) · [Blueprint setup](https://render.com/docs/infrastructure-as-code) · [Render WebSockets](https://render.com/docs/websocket)
 
-## 3. Deploy the Render backend
+## Free-tier limits
 
-Create a Blueprint from the GitHub repository. The provided `render.yaml` selects Free Docker compute. Enter `DATABASE_URL` and enter the full Pages origin for `CORS_ORIGINS`, for example `https://poker-night.pages.dev`. If Pages assigns another hostname, update this value and let Render restart the service. Use exact origins, comma separated when more than one is needed.
+Keep both projects on **Free** and leave payment methods unset. Render's no-payment setup sleeps after 15 minutes without traffic. A visit wakes it, which can take about a minute. If the workspace reaches its included quotas, Render can suspend services or builds. Supabase Free includes 500 MB of database storage per project and can pause after a week of inactivity. Resume a paused project in the Supabase dashboard before the next game. [Render free-tier limits](https://render.com/docs/free) · [Supabase pricing](https://supabase.com/pricing)
 
-The container runs `alembic upgrade head` before binding Render's assigned `PORT`. PostgreSQL serializes concurrent migration attempts via an advisory lock. The health endpoint checks database connectivity. Use one application worker so WebSocket events reach every connection.
+If a deployment fails, check Render's logs and open `/api/v1/health` on the assigned URL. A database error usually means the Supabase project is paused, the URI is pointing at the wrong pooler, or the database password needs URL encoding. The release image uses one application worker for live updates and keeps the database connection on the server.
 
-Render provides the public HTTPS `onrender.com` hostname and accepts WebSockets over WSS. Frontend requests and WebSocket handshakes both use the same backend host. The socket authenticates with the bearer token in its first message. Keep credentials out of request URLs and infrastructure logs.
+## Local development
 
-[Render Blueprints](https://render.com/docs/blueprint-spec) · [Render WebSockets](https://render.com/docs/websocket)
-
-## 4. Deploy the Cloudflare Pages frontend
-
-After CI passes, build the static frontend with the real Render URL.
-
-```sh
-cd frontend
-npm ci
-VITE_API_URL=https://your-service.onrender.com npm run build
-```
-
-Create a Pages project via **Direct Upload** and upload the contents of `frontend/dist`, including `_headers`. Use the assigned `pages.dev` URL. Pages serves the SPA entry point for routes like `/game/…/settlement` when the build has no top-level `404.html`.
-
-The shipped Content Security Policy allows HTTPS and WSS connections to Render hostnames. If you use a different backend host, update `frontend/public/_headers` before rebuilding. Keep database credentials in Render only. `VITE_API_URL` is public build-time configuration.
-
-[Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) · [Pages SPA routing](https://developers.cloudflare.com/pages/configuration/serving-pages/)
-
-## 5. Run the hosted smoke test
-
-Check `/api/v1/health` on the Render URL, then create a disposable game on the Pages URL. Open the invitation in a second browser context, join as a viewer, and confirm a purchase appears without refreshing. Complete the test game, copy its Hebrew summary, refresh both tabs, and delete the test game. Confirm both sessions see the deletion.
-
-| Symptom | Check |
-| --- | --- |
-| First request takes time | Render can sleep. The application shows a Hebrew loading message. Traffic from open game tabs serves synchronization. There are no external keep-alive jobs. |
-| API requests fail in the browser | Match the exact Pages HTTPS origin in `CORS_ORIGINS`, check `VITE_API_URL` in the build, and verify the Pages CSP allows the backend host. |
-| Live connection is interrupted | Verify WSS and the exact request origin. The app reconnects with exponential backoff, fetches fresh state on reconnect, and polls while the socket is unavailable. |
-| Backend fails during startup | Check Render startup logs for the database pooler host, password encoding, TLS mode, paused project, and migration failures. |
-| Database has paused or quotas are exhausted | Restore the Free project or wait for the usage allowance to reset. Export financial data if you need independent retention. Keep the Free tiers selected. |
-
-Docker Compose and native development instructions are in the [README](../README.md).
+Use the [README](../README.md) for Docker Compose, native development, or test commands.

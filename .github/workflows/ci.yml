@@ -66,8 +66,16 @@ jobs:
           npm run build
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
+      - name: Start the deployment image
+        run: |
+          docker build -t poker-night:ci .
+          docker run --rm -d --network host --name poker-night-ci \
+            -e DATABASE_URL -e RENDER_EXTERNAL_URL=http://localhost:8000 poker-night:ci
+          curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/api/v1/health
       - run: npm run test:e2e
         working-directory: frontend
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:8000
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

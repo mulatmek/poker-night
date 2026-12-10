@@ -1,17 +1,19 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const deployedUrl = process.env.PLAYWRIGHT_BASE_URL
+
 export default defineConfig({
   testDir: './tests/e2e',
   workers: 1,
   timeout: 60_000,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: deployedUrl ?? 'http://localhost:5173',
     trace: 'retain-on-failure',
     channel: process.env.PLAYWRIGHT_CHANNEL,
   },
   projects: [{ name: 'mobile-chromium', use: { ...devices['Pixel 7'] } }],
-  webServer: [
+  webServer: deployedUrl ? undefined : [
     {
       command: '.venv/bin/python -m alembic upgrade head && .venv/bin/python -m uvicorn app.main:app --port 8000 --ws-max-size 1024',
       cwd: '../backend',

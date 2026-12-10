@@ -8,3 +8,10 @@
 - Serialize game writes, enforce optimistic versions and make purchase creation idempotent. Never silently replace another administrator's changes.
 - Make schema changes with Alembic. Keep Docker, CI and the free-tier deployment guide aligned with the app.
 - Run relevant tests after changes. Keep genuine failures visible and report anything that could not be verified.
+
+## Shared working rules
+
+- Keep changes small and readable. Reuse existing code and test helpers. Keep tests short and focused on behavior. Add a regression test when existing coverage would miss the bug.
+- Get my explicit approval before using, enabling, or signing up for anything that can cost money, including paid tools, APIs, hosting, subscriptions, metered usage, and trials that can bill. State the expected cost and what triggers billing. Existing credentials do not grant approval. The project constraints above also apply.
+- Check the working tree before editing and preserve unrelated work. Use existing project commands and avoid unrelated refactors or dependencies.
+- Follow this project's `SECURITY.md`. When working from the shared programming workspace, also check `../skills/` for relevant workflows.

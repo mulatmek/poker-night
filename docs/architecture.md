@@ -15,7 +15,7 @@ Game IDs and opaque bearer sessions are random. Session tokens are stored hashed
 
 Expiry is derived from the timestamp and the completed status. Expired games retain records and can be extended and settled. A settlement draft is only visible to administrators. Completed settlement is derived from frozen player values and purchases. Only full game deletion removes completed financial records.
 
-A single backend worker publishes game-scoped WebSocket invalidation events after commit. Clients fetch authoritative snapshots, refresh on reconnect, and poll while disconnected. PostgreSQL is the durable store. Application objects live in a dedicated PostgreSQL schema so Supabase's public Data API does not expose them.
+A single backend worker publishes game-scoped WebSocket invalidation events after commit. Clients fetch authoritative snapshots, refresh on reconnect, and poll while disconnected. The release image serves the web app, API, and WebSocket from one origin. On Render, the assigned HTTPS origin is trusted automatically. PostgreSQL is the durable store. Application objects live in a dedicated PostgreSQL schema so Supabase's public Data API does not expose them.
 
 ## Settlement
 
