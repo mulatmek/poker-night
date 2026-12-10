@@ -1,0 +1,28 @@
+import { defineConfig, devices } from '@playwright/test'
+
+export default defineConfig({
+  testDir: './tests/e2e',
+  workers: 1,
+  timeout: 60_000,
+  reporter: 'list',
+  use: {
+    baseURL: 'http://localhost:5173',
+    trace: 'retain-on-failure',
+    channel: process.env.PLAYWRIGHT_CHANNEL,
+  },
+  projects: [{ name: 'mobile-chromium', use: { ...devices['Pixel 7'] } }],
+  webServer: [
+    {
+      command: '.venv/bin/python -m alembic upgrade head && .venv/bin/python -m uvicorn app.main:app --port 8000 --ws-max-size 1024',
+      cwd: '../backend',
+      url: 'http://127.0.0.1:8000/api/v1/health',
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: 'npm run dev',
+      env: { POKER_PROXY_TARGET: 'http://127.0.0.1:8000' },
+      url: 'http://localhost:5173',
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
+})

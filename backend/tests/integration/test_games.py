@@ -1,0 +1,293 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from starlette.websockets import WebSocketDisconnect
+
+from app.db import now
+from app.models import AuditLog, Game, GameSession, Player, Purchase, RequestRecord
+
+ORIGIN = {"Origin": "http://localhost:5173"}
+SECRET = "0042"
+CODE = "שולחן"
+
+
+def create(client, **overrides):
+    response = client.post(
+        "/api/v1/games",
+        json={
+            "name": "משחק חמישי",
+            "access_code": CODE,
+            "admin_password": SECRET,
+            **overrides,
+        },
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert set(data) == {"game_id", "token", "role"}
+    return "/api/v1/games/" + data["game_id"], headers(data["token"])
+
+
+def headers(token, version=None, key=None):
+    result = {"Authorization": "Bearer " + token}
+    if version is not None:
+        result["If-Match"] = str(version)
+    if key:
+        result["Idempotency-Key"] = key
+    return result
+
+
+def auth(client, path, role):
+    result = client.post(
+        path + "/auth/" + role, json={"secret": SECRET if role == "admin" else CODE}
+    )
+    assert result.status_code == 200, result.text
+    return result.json()["token"]
+
+
+def add(client, path, token, version, name="דני", amount=5000, method="SETTLE_LATER"):
+    response = client.post(
+        path + "/players",
+        headers=headers(token, version, str(uuid4())),
+        json={
+            "name": name,
+            "amount": amount,
+            "method": method,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def mutate(client, method, path, token, version, body=None):
+    return client.request(method, path, headers=headers(token, version), json=body)
+
+
+def test_auth_roles_secrets_and_rate_limit(client, postgres):
+    path, admin_headers = create(client)
+    game_id = path.split("/")[-1]
+    admin = auth(client, path, "admin")
+    viewer = auth(client, path, "viewer")
+    response = client.get(path, headers=admin_headers)
+    assert response.json()["buy_in"] == 5000
+    assert response.json()["role"] == "admin"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert {"admin_password", "password_hash", "access_code", "code_hash"}.isdisjoint(
+        response.json()
+    )
+    assert CODE not in response.text
+    assert client.get(path, headers=headers(viewer)).json()["role"] == "viewer"
+    assert mutate(client, "DELETE", path, viewer, 1).status_code == 403
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=headers(admin)).status_code == 200
+    for _ in range(7):
+        assert client.post(path + "/auth/viewer", json={"secret": "wrong"}).status_code == 401
+    assert client.post(path + "/auth/viewer", json={"secret": CODE}).status_code == 429
+    with postgres() as db:
+        game = db.get(Game, game_id)
+        assert game.code_hash.startswith("$argon2id$")
+        assert game.password_hash.startswith("$argon2id$")
+        assert viewer not in db.scalars(select(GameSession.token_hash)).all()
+        audit = str(db.scalars(select(AuditLog.new_value)).all())
+        assert SECRET not in audit and CODE not in audit and viewer not in audit
+
+
+def test_isolation_and_corrections(client):
+    one, admin_headers = create(client, buy_in=3125)
+    two, other_headers = create(client)
+    token = admin_headers["Authorization"].split()[1]
+    other = other_headers["Authorization"].split()[1]
+    game = add(client, one, token, 1, amount=6250, method="CASH")
+    player = game["players"][0]
+    purchase = player["purchases"][0]
+    assert client.get(two, headers=admin_headers).status_code == 401
+    assert (
+        mutate(
+            client, "PATCH", two + "/purchases/" + purchase["id"], other, 1, {"amount": 5000}
+        ).status_code
+        == 404
+    )
+    assert (
+        mutate(
+            client, "PATCH", two + "/players/" + player["id"], other, 1, {"name": "דני"}
+        ).status_code
+        == 404
+    )
+    purchase_url = one + "/purchases/" + purchase["id"]
+    assert mutate(client, "PATCH", purchase_url, token, 2, {"amount": 5000}).status_code == 422
+    corrected = mutate(
+        client, "PATCH", purchase_url, token, 2, {"amount": 3125, "method": "SETTLE_LATER"}
+    ).json()
+    assert corrected["totals"]["cash"] == 0
+    assert corrected["totals"]["deferred"] == 3125
+    assert corrected["players"][0]["purchases"][0]["updated_at"] >= purchase["updated_at"]
+    renamed = mutate(
+        client, "PATCH", one + "/players/" + player["id"], token, 3, {"name": "יוסי"}
+    ).json()
+    assert renamed["players"][0]["display_name"] == "יוסי"
+    removed = mutate(client, "DELETE", purchase_url, token, 4).json()
+    assert removed["totals"]["purchased"] == 0
+    assert (
+        mutate(client, "DELETE", one + "/players/" + player["id"], token, 5).json()["players"] == []
+    )
+
+
+def test_exits_expiry_draft_completion_and_deletion(client, postgres):
+    path, _ = create(client)
+    token = auth(client, path, "admin")
+    viewer = auth(client, path, "viewer")
+    game = add(client, path, token, 1, method="CASH")
+    exited = game["players"][0]["id"]
+    exit_path = f"{path}/players/{exited}/exit"
+    after_exit = mutate(client, "POST", exit_path, token, 2, {"final_chip_value": 0}).json()
+    assert after_exit["players"][0]["profit"] == -5000
+    assert (
+        client.post(
+            f"{path}/players/{exited}/purchases",
+            headers=headers(token, 3, str(uuid4())),
+            json={"amount": 5000},
+        ).status_code
+        == 409
+    )
+    restored = mutate(client, "POST", exit_path.removesuffix("exit") + "undo-exit", token, 3).json()
+    assert restored["players"][0]["status"] == "ACTIVE"
+    assert restored["players"][0]["final"] is None
+    assert (
+        mutate(client, "POST", exit_path, token, 4, {"final_chip_value": 1000}).status_code == 200
+    )
+    assert mutate(client, "PATCH", exit_path, token, 5, {"final_chip_value": 0}).status_code == 200
+    game = add(client, path, token, 6)
+    returning = game["players"][1]
+    assert returning["display_name"] == "דני (2)" and returning["id"] != exited
+    with postgres.begin() as db:
+        db.get(Game, path.split("/")[-1]).expires_at = now() - timedelta(minutes=1)
+    assert client.get(path, headers=headers(viewer)).json()["status"] == "EXPIRED"
+    assert (
+        mutate(
+            client, "PATCH", path + "/players/" + returning["id"], token, 7, {"name": "דני"}
+        ).status_code
+        == 409
+    )
+    assert (
+        mutate(client, "PATCH", path + "/duration", token, 7, {"hours": 2}).json()["status"]
+        == "ACTIVE"
+    )
+    with postgres.begin() as db:
+        db.get(Game, path.split("/")[-1]).expires_at = now() - timedelta(minutes=1)
+    draft = path + "/settlement/draft"
+    assert mutate(client, "PUT", draft, token, 8, {"values": {exited: 0}}).status_code == 422
+    assert mutate(client, "POST", path + "/complete", token, 8).status_code == 422
+    assert (
+        mutate(client, "PUT", draft, token, 8, {"values": {returning["id"]: 5000}}).json()[
+            "totals"
+        ]["difference"]
+        == -5000
+    )
+    assert mutate(client, "POST", path + "/complete", token, 9).status_code == 422
+    assert client.get(path, headers=headers(viewer)).json()["draft"] == {}
+    assert client.get(path, headers=headers(token)).json()["draft"] == {returning["id"]: 5000}
+    assert mutate(client, "PUT", draft, token, 9, {"values": {returning["id"]: 10000}}).json()[
+        "balanced"
+    ]
+    complete = mutate(client, "POST", path + "/complete", token, 10).json()
+    assert complete["status"] == "COMPLETED"
+    assert complete["transfers"] == [{"source": None, "recipient": returning["id"], "amount": 5000}]
+    assert mutate(client, "PATCH", path + "/duration", token, 11, {"hours": 2}).status_code == 409
+    assert client.get(path, headers=headers(viewer)).json()["transfers"] == complete["transfers"]
+    assert mutate(client, "DELETE", path, token, 11).status_code == 204
+    assert client.get(path, headers=headers(viewer)).status_code == 404
+    with postgres() as db:
+        for table in (Game, Player, Purchase, GameSession, AuditLog, RequestRecord):
+            assert db.scalar(select(table)) is None
+
+
+def test_concurrency_and_idempotency(client):
+    path, _ = create(client)
+    admin = auth(client, path, "admin")
+    second = auth(client, path, "admin")
+    game = add(client, path, admin, 1)
+    purchase_path = path + "/players/" + game["players"][0]["id"] + "/purchases"
+    key = str(uuid4())
+
+    def purchase(token, amount=5000, request_key=key, version=2):
+        return client.post(
+            purchase_path, headers=headers(token, version, request_key), json={"amount": amount}
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        results = list(threads.map(purchase, [admin, second]))
+    assert [result.status_code for result in results] == [201, 201]
+    assert all(result.json()["totals"]["purchased"] == 10000 for result in results)
+    assert purchase(admin, 10000).status_code == 409
+
+    def fresh(token):
+        return purchase(token, request_key=str(uuid4()), version=3)
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        results = list(threads.map(fresh, [admin, second]))
+    assert sorted(result.status_code for result in results) == [201, 409]
+    final = client.get(path, headers=headers(second)).json()
+    assert final["version"] == 4
+    assert final["totals"]["purchased"] == 15000
+    pid = final["players"][0]["purchases"][1]["id"]
+    assert mutate(client, "DELETE", path + "/purchases/" + pid, admin, 4).status_code == 200
+    assert purchase(admin).json()["totals"]["purchased"] == 10000
+
+
+def test_websocket_entry_update_delete_and_cors(client):
+    path, _ = create(client)
+    other, _ = create(client)
+    admin = auth(client, path, "admin")
+    viewer = auth(client, path, "viewer")
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(path + "/ws", headers={"Origin": "https://other.invalid"}),
+    ):
+        pass
+    with client.websocket_connect(other + "/ws", headers=ORIGIN) as socket:
+        socket.send_text(viewer)
+        with pytest.raises(WebSocketDisconnect) as exc:
+            socket.receive_json()
+        assert exc.value.code == 4401
+    with client.websocket_connect(path + "/ws", headers=ORIGIN) as socket:
+        socket.send_text(viewer)
+        assert socket.receive_json() == {"event": "ready"}
+        game = add(client, path, admin, 1)
+        assert socket.receive_json() == {"event": "player_added", "version": 2}
+        assert client.get(path, headers=headers(viewer)).json()["version"] == game["version"]
+        assert mutate(client, "DELETE", path, admin, 2).status_code == 204
+        assert socket.receive_json() == {"event": "game_deleted", "version": 3}
+    assert (
+        client.options(
+            path,
+            headers={
+                **ORIGIN,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Authorization",
+            },
+        ).headers["access-control-allow-origin"]
+        == ORIGIN["Origin"]
+    )
+
+
+@pytest.mark.parametrize("pin", ["123", "12345", "12a4", "１２３４", 1234])
+def test_admin_pin_must_have_four_ascii_digits(client, pin):
+    response = client.post(
+        "/api/v1/games",
+        json={"name": "בדיקה", "access_code": CODE, "admin_password": pin},
+    )
+    assert response.status_code == 422
+
+
+def test_existing_admin_password_still_works(client, postgres):
+    from app.api.security import hash_secret
+
+    path, _ = create(client)
+    legacy_password = "סיסמה ישנה"
+    with postgres.begin() as db:
+        db.get(Game, path.split("/")[-1]).password_hash = hash_secret(legacy_password)
+    response = client.post(path + "/auth/admin", json={"secret": legacy_password})
+    assert response.status_code == 200
+    assert response.json()["role"] == "admin"

@@ -1,0 +1,76 @@
+name: checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: poker-night
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: poker_test
+          POSTGRES_USER: poker
+          POSTGRES_PASSWORD: poker_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U poker -d poker_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql://poker:poker_ci@127.0.0.1:5432/poker_test
+      TEST_DATABASE_URL: postgresql://poker:poker_ci@127.0.0.1:5432/poker_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: uv sync --locked
+        working-directory: backend
+      - name: Python lint and types
+        working-directory: backend
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy app
+      - name: Financial coverage
+        working-directory: backend
+        run: uv run pytest tests/unit --cov=app.domain --cov-branch --cov-report=term-missing --cov-fail-under=95
+      - name: PostgreSQL integration tests
+        working-directory: backend
+        run: |
+          uv run pytest tests/integration
+          uv run alembic check
+      - run: npm ci
+        working-directory: frontend
+      - name: Frontend lint, types and build
+        working-directory: frontend
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run build
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm run test:e2e
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-failure
+          path: frontend/test-results/
+          if-no-files-found: ignore

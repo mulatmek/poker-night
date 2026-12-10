@@ -1,0 +1,117 @@
+import { useRef, useState, type FormEvent } from 'react'
+import { Minus, Plus } from 'lucide-react'
+import { message } from './api'
+import { agorot, inputMoney } from './format'
+import type { Game, Method, Player, Purchase } from './types'
+import type { Mutate } from './useGame'
+import { Amount, Busy, Dialog, ErrorMessage, formData, MethodSelect, validation } from './ui'
+
+export type Action =
+  | { type: 'add-player' | 'extend' | 'delete-game' }
+  | { type: 'add-purchase' | 'rename' | 'remove-player' | 'exit' | 'correct-exit' | 'undo-exit'; player: Player }
+  | { type: 'edit-purchase' | 'remove-purchase'; purchase: Purchase }
+
+const titles = {
+  'add-player': 'הוסף שחקן',
+  'add-purchase': 'רכישה נוספת',
+  'edit-purchase': 'תיקון רכישה',
+  'remove-purchase': 'מחק רכישה',
+  'rename': 'ערוך שם שחקן',
+  'remove-player': 'מחק שחקן',
+  'exit': 'יציאה מהמשחק',
+  'correct-exit': 'תיקון שווי צ׳יפים',
+  'undo-exit': 'בטל יציאה',
+  'extend': 'הארך משחק',
+  'delete-game': 'מחק משחק',
+}
+
+export function ActionDialog({ action, game, mutate, close }: {
+  action: Action; game: Game; mutate: Mutate; close: () => void
+}) {
+  const [method, setMethod] = useState<Method>('purchase' in action ? action.purchase.method : 'SETTLE_LATER')
+  const [units, setUnits] = useState(action.type === 'edit-purchase' ? action.purchase.amount / game.buy_in : 1)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const running = useRef(false)
+  const keys = useRef(new Map<string, string>())
+  const purchaseForm = ['add-player', 'add-purchase', 'edit-purchase'].includes(action.type)
+  const destructive = ['remove-player', 'remove-purchase', 'delete-game'].includes(action.type)
+  const isExit = action.type === 'exit' || action.type === 'correct-exit'
+  const player = 'player' in action ? action.player : undefined
+  const nameField = action.type === 'add-player' || action.type === 'rename'
+  const buyInLimit = Math.floor(100_000_000_000 / game.buy_in)
+  const confirmation = {
+    'remove-player': 'השחקן וכל הרכישות שלו יימחקו.',
+    'remove-purchase': 'הרכישה תימחק וסיכומי התשלום יעודכנו.',
+    'delete-game': 'המשחק, כל העסקאות וסיכום ההתחשבנות יימחקו לצמיתות.',
+    'undo-exit': 'השחקן יחזור לרשימת הפעילים ושווי הצ׳יפים שנשמר ביציאה יאופס.',
+    'exit': 'היתרה תיכלל בהתחשבנות בסוף המשחק.',
+  } as Record<string, string>
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    const data = formData(event)
+    if (running.current) return
+    running.current = true
+    setPending(true)
+    setError('')
+    try {
+      const playerPath = player ? '/players/' + player.id : '/players'
+      const purchase = { amount: units * game.buy_in, method }
+      const displayName = String(data.get('name') ?? '')
+      async function create(path: string, body: unknown) {
+        const signature = JSON.stringify(body)
+        const key = keys.current.get(signature) ?? crypto.randomUUID()
+        keys.current.set(signature, key)
+        await mutate(path, 'POST', game.version, body, key)
+      }
+      switch (action.type) {
+        case 'add-player': await create('/players', { ...purchase, name: displayName }); break
+        case 'add-purchase': await create(playerPath + '/purchases', purchase); break
+        case 'edit-purchase': await mutate('/purchases/' + action.purchase.id, 'PATCH', game.version, purchase); break
+        case 'remove-purchase': await mutate('/purchases/' + action.purchase.id, 'DELETE', game.version); break
+        case 'rename': await mutate(playerPath, 'PATCH', game.version, { name: displayName }); break
+        case 'remove-player': await mutate(playerPath, 'DELETE', game.version); break
+        case 'exit':
+        case 'correct-exit': {
+          const value = agorot(String(data.get('chips')))
+          if (value === null) validation('יש להזין שווי צ׳יפים תקין בשקלים.')
+          await mutate(playerPath + '/exit', action.type === 'exit' ? 'POST' : 'PATCH', game.version, { final_chip_value: value })
+          break
+        }
+        case 'undo-exit': await mutate(playerPath + '/undo-exit', 'POST', game.version); break
+        case 'extend': await mutate('/duration', 'PATCH', game.version, { hours: Number(data.get('hours')) }); break
+        case 'delete-game': await mutate('', 'DELETE', game.version); break
+      }
+      close()
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      running.current = false
+      setPending(false)
+    }
+  }
+  return <Dialog title={titles[action.type]} close={close} locked={pending}>
+    {player && <p className="dialog-subtitle">{player.display_name}</p>}
+    {confirmation[action.type] && <p className="muted">{confirmation[action.type]}</p>}
+    <form onSubmit={submit}>
+      <fieldset disabled={pending}>
+        {nameField && <label>שם השחקן<input name="name" required maxLength={100} defaultValue={player?.name} autoFocus /></label>}
+        {purchaseForm && <>
+          <div className="stepper">
+            <button type="button" className="icon-button" onClick={() => setUnits(units - 1)} disabled={units <= 1} aria-label="הפחת כניסה"><Minus size={20} /></button>
+            <div aria-live="polite"><strong><Amount value={units * game.buy_in} /></strong><small>{units} {units === 1 ? 'כניסה' : 'כניסות'}</small></div>
+            <button type="button" className="icon-button" onClick={() => setUnits(units + 1)} disabled={units >= buyInLimit} aria-label="הוסף כניסה"><Plus size={20} /></button>
+          </div>
+          <MethodSelect value={method} change={setMethod} />
+        </>}
+        {isExit && <label>שווי הצ׳יפים בשקלים<input name="chips" inputMode="decimal" dir="ltr" required defaultValue={action.type === 'correct-exit' && player?.final !== null && player?.final !== undefined ? inputMoney(player.final) : ''} autoFocus /></label>}
+        {action.type === 'extend' && <label>שעות להוספה<input name="hours" type="number" min={1} max={8760} required defaultValue={24} dir="ltr" /></label>}
+      </fieldset>
+      <ErrorMessage error={error} />
+      <div className="dialog-buttons">
+        <button className={'button ' + (destructive ? 'critical' : 'primary')} disabled={pending}>{pending ? <Busy>שומרים…</Busy> : destructive ? titles[action.type] : 'אישור'}</button>
+        <button type="button" className="button secondary" onClick={close} disabled={pending}>ביטול</button>
+      </div>
+    </form>
+  </Dialog>
+}

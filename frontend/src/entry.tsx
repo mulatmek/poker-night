@@ -1,0 +1,117 @@
+import { useState, type FormEvent } from 'react'
+import { Banknote, CircleCheck, Clock3, KeyRound, Plus, ShieldCheck, Spade, UsersRound } from 'lucide-react'
+import { api, message, remember } from './api'
+import { agorot } from './format'
+import { Brand, Busy, ErrorMessage, formData, validation } from './ui'
+import type { Role, Session } from './types'
+
+export function Home() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    const data = formData(event)
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const buyIn = agorot(String(data.get('buy_in')))
+      if (!buyIn) validation('יש להזין מחיר כניסה חיובי בשקלים.')
+      const code = String(data.get('access_code')).trim()
+      if (code.length < 4) validation('קוד הכניסה צריך לכלול לפחות ארבעה תווים.')
+      const response = await api<Session>('/games', { method: 'POST', body: {
+        name: data.get('name'), buy_in: buyIn,
+        access_code: code, admin_password: data.get('admin_password'),
+        hours: Number(data.get('hours')),
+      } })
+      remember(response, code)
+      window.location.assign('/game/' + response.game_id)
+    } catch (cause) {
+      setError(message(cause))
+      setBusy(false)
+    }
+  }
+  return <>
+    <header className="topbar"><div className="shell topbar-inner"><Brand /><span className="header-note"><ShieldCheck size={16} /> משחקים פרטיים</span></div></header>
+    <main className="shell home-grid">
+      <section className="intro" aria-labelledby="intro-title">
+        <div className="table-art" aria-hidden="true"><div className="table-center"><Spade size={35} fill="currentColor" /></div></div>
+        <div className="intro-content">
+          <span className="eyebrow"><span className="status-dot" /> שולחן פרטי לחברים</span>
+          <h1 id="intro-title">ערב פוקר</h1>
+          <p>כל הרכישות, המזומן וההתחשבנות של הערב במקום אחד.</p>
+          <div className="intro-features">
+            <span><UsersRound size={17} /> שחקנים ורכישות</span>
+            <span><Banknote size={17} /> קופת מזומן</span>
+            <span><CircleCheck size={17} /> סגירת חשבון</span>
+          </div>
+        </div>
+      </section>
+      <section className="panel entry-panel">
+        <div className="section-icon"><Spade size={21} /></div>
+        <h2>פתח משחק חדש</h2>
+        <p className="muted">בחרו שם וקוד כניסה, ואז שתפו את הקישור עם החברים.</p>
+        <form onSubmit={submit}>
+          <fieldset disabled={busy}>
+            <label>שם המשחק<input name="name" placeholder="למשל, פוקר בחמישי" required maxLength={100} /></label>
+            <div className="form-columns">
+              <label>מחיר כניסה (₪)<input name="buy_in" dir="ltr" defaultValue="50" inputMode="decimal" required /></label>
+              <label>משך המשחק בשעות<input name="hours" dir="ltr" type="number" min={1} max={8760} defaultValue={24} required /></label>
+            </div>
+            <label>קוד כניסה<input name="access_code" minLength={4} maxLength={128} required autoComplete="off" /></label>
+            <label>סיסמת מנהל<input name="admin_password" type="password" placeholder="4 ספרות" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} required autoComplete="new-password" /></label>
+          </fieldset>
+          <ErrorMessage error={error} />
+          <button className="button primary wide" disabled={busy}>
+            {busy ? <Busy>מתחברים לשרת, ייתכן שהשרת מתעורר…</Busy> : <><Plus size={18} /> פתח משחק חדש</>}
+          </button>
+        </form>
+      </section>
+    </main>
+  </>
+}
+
+export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
+  gameId: string; joined: (session: Session) => void; initialRole?: Role; onBack?: () => void
+}) {
+  const [role, setRole] = useState<Role>(initialRole)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    const data = formData(event)
+    setBusy(true)
+    setError('')
+    try {
+      const secret = String(data.get('secret'))
+      const response = await api<Session>('/games/' + gameId + '/auth/' + role, {
+        method: 'POST', body: { secret },
+      })
+      remember(response, role === 'viewer' ? secret.trim() : undefined)
+      joined(response)
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="shell narrow join-wrap">
+    {onBack && <button className="button quiet" onClick={onBack}>חזרה למשחק</button>}
+    <section className="panel entry-panel">
+      <div className="section-icon">{role === 'admin' ? <ShieldCheck size={22} /> : <KeyRound size={22} />}</div>
+      <h1>{role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}</h1>
+      <div className="role-switch" aria-label="סוג התחברות">
+        <button type="button" disabled={busy} aria-pressed={role === 'viewer'} onClick={() => { setRole('viewer'); setError('') }}>משתתף</button>
+        <button type="button" disabled={busy} aria-pressed={role === 'admin'} onClick={() => { setRole('admin'); setError('') }}>מנהל</button>
+      </div>
+      <form onSubmit={submit}>
+        <label>{role === 'admin' ? 'סיסמת מנהל' : 'קוד כניסה'}
+          <input key={role} name="secret" type={role === 'admin' ? 'password' : 'text'} required maxLength={128} disabled={busy} autoComplete={role === 'admin' ? 'current-password' : 'off'} />
+        </label>
+        <ErrorMessage error={error} />
+        <button className="button primary wide" disabled={busy}>
+          {busy ? <Busy>מתחברים לשרת, ייתכן שהשרת מתעורר…</Busy> : role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}
+        </button>
+      </form>
+      <p className="muted small"><Clock3 size={15} /> בחיבור הראשון ייתכן שהשרת יתעורר לאחר כדקה.</p>
+    </section>
+  </div>
+}

@@ -1,0 +1,54 @@
+import os
+
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
+
+from app.api.routes import router
+from app.realtime import stream
+
+origins = [
+    origin.strip().rstrip("/")
+    for origin in os.environ.get(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
+if "*" in origins:
+    raise ValueError("CORS_ORIGINS must contain explicit origins")
+
+app = FastAPI(title="Poker Night", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "If-Match", "Idempotency-Key"],
+)
+app.include_router(router)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(_request: Request, _error: RequestValidationError):
+    return JSONResponse({"detail": "חלק מהנתונים חסרים או אינם תקינים."}, status_code=422)
+
+
+@app.exception_handler(OperationalError)
+async def database_unavailable(_request: Request, _error: OperationalError):
+    return JSONResponse({"detail": "מסד הנתונים אינו זמין כרגע. נסו שוב."}, status_code=503)
+
+
+@app.websocket("/api/v1/games/{game_id}/ws")
+async def game_socket(websocket: WebSocket, game_id: str):
+    await stream(websocket, game_id, origins)
