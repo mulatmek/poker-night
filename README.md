@@ -2,6 +2,8 @@
 
 A private, Hebrew RTL dashboard for tracking buy-ins, cash, player exits, and final settlement for an in-person poker night. A game link and participant code grant read access. The administrator password grants game management access from any device. New games use a four-digit PIN, and passwords already set on existing games still work.
 
+A creator can play in the game or just administer it. A seated administrator who chooses to exit must hand management to another active player. The recipient accepts a private one-time code and sets a new PIN. The former administrator’s chip value is recorded for final settlement when the handoff succeeds.
+
 ## Start locally
 
 With Docker and Docker Compose installed, start the app with the following command.

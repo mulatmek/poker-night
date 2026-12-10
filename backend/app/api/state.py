@@ -5,9 +5,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.db import now
 from app.domain.finance import PlayerFunds, totals
 from app.domain.settlement import settle
-from app.models import Game, Player, Purchase
+from app.models import AdminHandoff, Game, Player, Purchase
 
 MISSING = "המשחק או הרשומה אינם זמינים."
 
@@ -98,12 +99,17 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         )
     summary = totals(money)
     balanced = not missing and summary.difference == 0
+    handoff = db.get(AdminHandoff, game.id) if role == "admin" and game.status == "ACTIVE" else None
     return {
         "id": game.id,
         "name": game.name,
         "role": role,
         "status": game.status,
         "buy_in": game.buy_in,
+        "admin_player_id": game.admin_player_id,
+        "admin_handoff": {"recipient_id": handoff.recipient_id, "expires_at": handoff.expires_at}
+        if handoff and handoff.expires_at > now()
+        else None,
         "version": game.version,
         "created_at": game.created_at,
         "expires_at": game.expires_at,

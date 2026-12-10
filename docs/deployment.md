@@ -19,6 +19,12 @@ Run one **Render Free Web Service** for the web app, API, and WebSockets. Store 
 
 [Render dashboard](https://dashboard.render.com/) · [Blueprint setup](https://render.com/docs/infrastructure-as-code) · [Render WebSockets](https://render.com/docs/websocket)
 
+## Automatic updates
+
+Push or merge into GitHub's `main` branch. The **poker-night** GitHub Actions check runs linting, type checks, PostgreSQL integration tests, and browser tests against the release container. The Render Blueprint watches `main` and deploys after the checks pass. The new container runs Alembic migrations before taking traffic. A failed check blocks the automatic deploy.
+
+Check **GitHub → Actions** for test results and **Render → poker-night → Deploys** for rollout status. After Render shows **Live**, open `/api/v1/health` on the app's URL and compare the returned `revision` with the new GitHub commit. In the Render service settings, **Auto-Deploy** should say **After CI Checks Pass**. The existing Render database secret stays in place. [Render automatic deployments](https://render.com/docs/deploys)
+
 ## Free-tier limits
 
 Keep both projects on **Free** and leave payment methods unset. Render's no-payment setup sleeps after 15 minutes without traffic. A visit wakes it, which can take about a minute. If the workspace reaches its included quotas, Render can suspend services or builds. Supabase Free includes 500 MB of database storage per project and can pause after a week of inactivity. Resume a paused project in the Supabase dashboard before the next game. [Render free-tier limits](https://render.com/docs/free) · [Supabase pricing](https://supabase.com/pricing)

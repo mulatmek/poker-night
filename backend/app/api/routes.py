@@ -1,19 +1,22 @@
+import os
 from datetime import timedelta
+from secrets import compare_digest
 from typing import Annotated, Any
 
 from anyio.from_thread import run
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db import db_session, now
 from app.domain.finance import valid_purchase
-from app.models import AuditLog, Game, Player, Purchase, RequestRecord
+from app.models import AdminHandoff, AuditLog, Game, GameSession, Player, Purchase, RequestRecord
 from app.realtime import publish
 
 from .schemas import (
     Chips,
+    ClaimHandoff,
     CreateGame,
     Credentials,
     Draft,
@@ -22,6 +25,7 @@ from .schemas import (
     PurchaseInput,
     Rename,
     Role,
+    StartHandoff,
 )
 from .security import digest, hash_secret, lookup_session, new_session, rate_limit, verify_secret
 from .state import MISSING, game_row, game_state, player_data, purchase_data
@@ -33,6 +37,7 @@ Version = Annotated[int, Header(alias="If-Match", ge=1)]
 Key = Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9_-]{16,64}$")]
 INVALID = "החיבור למשחק פג או שקוד הכניסה שגוי."
 CHANGED = "המשחק עודכן ממכשיר אחר. בדקו את הנתונים ונסו שוב."
+HANDOFF_REQUIRED = "כדי להוציא את המנהל מהמשחק, יש להעביר את הניהול לשחקן פעיל אחר."
 
 
 def client_ip(request: Request) -> str:
@@ -48,14 +53,14 @@ def authorized(
 ) -> tuple[Game, str]:
     if len(game_id) != 24:
         raise HTTPException(404, MISSING)
+    # Serialize authorization with role changes during an administrator handoff.
+    game = game_row(db, game_id, write=write)
     session = lookup_session(db, game_id, bearer.credentials) if bearer else None
     if session is None:
-        if db.get(Game, game_id) is None:
-            raise HTTPException(404, MISSING)
         raise HTTPException(401, INVALID)
     if write and session.role != "admin":
         raise HTTPException(403, "פעולה זו זמינה למנהלים בלבד.")
-    return game_row(db, game_id, write=write), session.role
+    return game, session.role
 
 
 def mutation(
@@ -158,10 +163,37 @@ def without_draft_player(game: Game, player_id: str) -> None:
     game.draft = {key: value for key, value in game.draft.items() if key != player_id}
 
 
+def create_player(db: Session, game: Game, data: PlayerInput) -> Player:
+    check_purchase(game, data.amount)
+    player = Player(game_id=game.id, name=data.name, display_name=display_name(db, game, data.name))
+    db.add(player)
+    db.flush()
+    purchase = Purchase(
+        game_id=game.id, player_id=player.id, amount=data.amount, method=data.method
+    )
+    db.add(purchase)
+    db.flush()
+    audit(db, game, "player_added", "player", player.id, after=player_data(player))
+    audit(db, game, "purchase_added", "purchase", purchase.id, after=purchase_data(purchase))
+    return player
+
+
+def record_exit(db: Session, game: Game, player: Player, value: int) -> None:
+    before = player_data(player)
+    event = "player_updated" if player.exited_at else "player_exited"
+    player.exited_at = player.exited_at or now()
+    player.final_chip_value = value
+    without_draft_player(game, player.id)
+    audit(db, game, event, "player", player.id, before, player_data(player))
+
+
 @router.get("/health")
 def health(db: DB) -> dict[str, str]:
     db.execute(select(1))
-    return {"status": "ok"}
+    response = {"status": "ok"}
+    if revision := os.environ.get("RENDER_GIT_COMMIT"):
+        response["revision"] = revision
+    return response
 
 
 @router.post("/games", status_code=201)
@@ -177,6 +209,11 @@ def create_game(data: CreateGame, request: Request, db: DB) -> dict[str, str]:
     db.add(game)
     db.flush()
     audit(db, game, "game_created", "game", game.id, after={"name": game.name})
+    if data.admin_player:
+        player = create_player(
+            db, game, PlayerInput(amount=game.buy_in, **data.admin_player.model_dump())
+        )
+        game.admin_player_id = player.id
     response = new_session(db, game, "admin")
     db.commit()
     return response
@@ -203,8 +240,86 @@ def authenticate(
     if not verify_secret(stored, secret):
         raise HTTPException(401, INVALID)
     game = game_row(db, game_id)
+    if role == "admin" and game.password_hash != stored:
+        raise HTTPException(401, INVALID)
     response = new_session(db, game, role)
     db.commit()
+    return response
+
+
+@router.post("/games/{game_id}/admin-handoff")
+def start_handoff(game_id: str, data: StartHandoff, db: DB, bearer: Bearer, version: Version):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version)
+    if game.admin_player_id is None or data.recipient_id == game.admin_player_id:
+        raise HTTPException(422, HANDOFF_REQUIRED)
+    recipient = get_player(db, game, data.recipient_id)
+    if recipient.exited_at:
+        raise HTTPException(422, HANDOFF_REQUIRED)
+    handoff = db.get(AdminHandoff, game_id)
+    if handoff is None:
+        handoff = AdminHandoff(game_id=game_id)
+        db.add(handoff)
+    handoff.recipient_id = recipient.id
+    handoff.code_hash = digest(data.code)
+    handoff.final_chip_value = data.final_chip_value
+    handoff.expires_at = now() + timedelta(minutes=15)
+    audit(db, game, "admin_handoff_started", "game", game.id, after={"recipient_id": recipient.id})
+    return changed(db, game, "admin_handoff_started")
+
+
+@router.delete("/games/{game_id}/admin-handoff")
+def cancel_handoff(game_id: str, db: DB, bearer: Bearer, version: Version):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version, expired=True)
+    handoff = db.get(AdminHandoff, game_id)
+    if handoff:
+        db.delete(handoff)
+        audit(db, game, "admin_handoff_cancelled", "game", game.id)
+        return changed(db, game, "admin_handoff_cancelled")
+    return game_state(db, game, "admin")
+
+
+@router.post("/games/{game_id}/admin-handoff/claim")
+def claim_handoff(game_id: str, data: ClaimHandoff, request: Request, db: DB):
+    rate_limit(db, f"handoff:{client_ip(request)}", 30)
+    game = game_row(db, game_id, write=True)
+    handoff = db.get(AdminHandoff, game.id)
+    if (
+        handoff is None
+        or handoff.expires_at <= now()
+        or game.status != "ACTIVE"
+        or not compare_digest(handoff.code_hash, digest(data.code))
+    ):
+        raise HTTPException(401, "קוד העברת הניהול שגוי או שפג תוקפו.")
+    recipient = get_player(db, game, handoff.recipient_id)
+    departing = get_player(db, game, game.admin_player_id or "")
+    if recipient.exited_at or departing.exited_at:
+        raise HTTPException(409, "הרכב השחקנים השתנה. בקשו קוד חדש מהמנהל.")
+    if verify_secret(game.password_hash, data.admin_password):
+        raise HTTPException(422, "יש לבחור סיסמת מנהל חדשה ושונה מהקודמת.")
+    game.password_hash = hash_secret(data.admin_password)
+    record_exit(db, game, departing, handoff.final_chip_value)
+    game.admin_player_id = recipient.id
+    db.delete(handoff)
+    db.execute(
+        update(GameSession)
+        .where(GameSession.game_id == game.id, GameSession.role == "admin")
+        .values(role="viewer")
+    )
+    response = new_session(db, game, "admin")
+    audit(
+        db,
+        game,
+        "admin_handoff_claimed",
+        "game",
+        game.id,
+        {"admin_player_id": departing.id},
+        {"admin_player_id": recipient.id},
+    )
+    game.version += 1
+    db.commit()
+    run(publish, game.id, "admin_handoff_claimed", game.version)
     return response
 
 
@@ -249,17 +364,7 @@ def add_player(game_id: str, data: PlayerInput, db: DB, bearer: Bearer, version:
     if request_record(db, game, key, f"player:{data.model_dump_json()}"):
         return game_state(db, game, "admin")
     mutation(game, version)
-    check_purchase(game, data.amount)
-    player = Player(game_id=game.id, name=data.name, display_name=display_name(db, game, data.name))
-    db.add(player)
-    db.flush()
-    purchase = Purchase(
-        game_id=game.id, player_id=player.id, amount=data.amount, method=data.method
-    )
-    db.add(purchase)
-    db.flush()
-    audit(db, game, "player_added", "player", player.id, after=player_data(player))
-    audit(db, game, "purchase_added", "purchase", purchase.id, after=purchase_data(purchase))
+    create_player(db, game, data)
     return changed(db, game, "player_added")
 
 
@@ -281,6 +386,8 @@ def remove_player(game_id: str, player_id: str, db: DB, bearer: Bearer, version:
     game, _ = authorized(db, game_id, bearer, write=True)
     mutation(game, version)
     player = get_player(db, game, player_id)
+    if player.id == game.admin_player_id:
+        raise HTTPException(409, HANDOFF_REQUIRED)
     purchases = db.scalars(
         select(Purchase).where(
             Purchase.game_id == game.id,
@@ -312,6 +419,10 @@ def add_purchase(
     player = get_player(db, game, player_id)
     if player.exited_at:
         raise HTTPException(409, "השחקן כבר יצא מהמשחק.")
+    if player.id == game.admin_player_id:
+        handoff = db.get(AdminHandoff, game.id)
+        if handoff and handoff.expires_at > now():
+            raise HTTPException(409, "בטלו את העברת הניהול לפני רכישה נוספת למנהל.")
     check_purchase(game, data.amount)
     purchase = Purchase(
         game_id=game.id, player_id=player.id, amount=data.amount, method=data.method
@@ -368,12 +479,13 @@ def exit_player(
     correction = request.method == "PATCH"
     if correction != bool(player.exited_at):
         raise HTTPException(409, "מצב השחקן השתנה.")
-    before = player_data(player)
-    player.exited_at = player.exited_at or now()
-    player.final_chip_value = data.final_chip_value
-    without_draft_player(game, player.id)
+    if player.id == game.admin_player_id:
+        raise HTTPException(409, HANDOFF_REQUIRED)
+    handoff = db.get(AdminHandoff, game.id)
+    if handoff and handoff.recipient_id == player.id:
+        db.delete(handoff)
+    record_exit(db, game, player, data.final_chip_value)
     event = "player_updated" if correction else "player_exited"
-    audit(db, game, event, "player", player.id, before, player_data(player))
     return changed(db, game, event)
 
 
@@ -425,5 +537,8 @@ def complete(game_id: str, db: DB, bearer: Bearer, version: Version):
             player.final_chip_value = game.draft[player.id]
     game.completed_at = now()
     game.draft = {}
+    handoff = db.get(AdminHandoff, game.id)
+    if handoff:
+        db.delete(handoff)
     audit(db, game, "game_completed", "game", game.id, after=snapshot["totals"])
     return changed(db, game, "game_completed")

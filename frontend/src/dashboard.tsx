@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { ActionDialog, type Action } from './actions'
 import { jerusalem } from './format'
+import { HandoffDialog } from './handoff'
 import { Invite } from './sharing'
 import type { Game, Player, Status } from './types'
 import { Amount } from './ui'
@@ -40,14 +41,15 @@ export function StatusPill({ status }: { status: Status }) {
   </span>
 }
 
-function PlayerCard({ player, buyIn, admin, open }: {
-  player: Player; buyIn: number; admin: boolean; open: (action: Action) => void
+function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = false, open }: {
+  player: Player; buyIn: number; admin: boolean; managesGame?: boolean; handingOff?: boolean; open: (action: Action) => void
 }) {
   const exited = player.status === 'EXITED'
   return <article className="panel player-card" aria-label={player.display_name}>
     <div className="player-heading">
       <span className={'avatar ' + (exited ? 'inactive' : '')}>{Array.from(player.name)[0]}</span>
       <div className="player-identity"><h3>{player.display_name}</h3>
+        {managesGame && <p className="manager-tag">מנהל המשחק</p>}
         <p className="muted">{exited && player.exited_at ? 'יצא ' + jerusalem(player.exited_at) : player.buy_ins + ' ' + (player.buy_ins === 1 ? 'כניסה' : 'כניסות')}</p>
       </div>
       {admin && <details className="action-menu">
@@ -67,10 +69,10 @@ function PlayerCard({ player, buyIn, admin, open }: {
               open({ type: 'undo-exit', player })
             }}>בטל יציאה</button>
           </>}
-          <button className="danger-text" type="button" onClick={event => {
+          {!managesGame && <button className="danger-text" type="button" onClick={event => {
             event.currentTarget.closest('details')?.removeAttribute('open')
             open({ type: 'remove-player', player })
-          }}>מחק שחקן</button>
+          }}>מחק שחקן</button>}
         </div>
       </details>}
     </div>
@@ -97,7 +99,7 @@ function PlayerCard({ player, buyIn, admin, open }: {
       </ul> : <p className="muted">אין רכישות רשומות.</p>}
     </details>
     {admin && !exited && <div className="player-buttons">
-      <button type="button" className="button add-buy" aria-label={'רכישה נוספת עבור ' + player.display_name} onClick={() => open({ type: 'add-purchase', player })}><Plus size={17} /><Amount value={buyIn} /></button>
+      <button type="button" className="button add-buy" aria-label={'רכישה נוספת עבור ' + player.display_name} disabled={handingOff} onClick={() => open({ type: 'add-purchase', player })}><Plus size={17} /><Amount value={buyIn} /></button>
       <button type="button" className="button secondary" onClick={() => open({ type: 'exit', player })}><LogOut size={16} /> יציאה</button>
     </div>}
   </article>
@@ -106,13 +108,18 @@ function PlayerCard({ player, buyIn, admin, open }: {
 export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
   const [dialog, setDialog] = useState<{ action: Action; snapshot: Game }>()
   const [invite, setInvite] = useState(false)
+  const [handoffOpen, setHandoffOpen] = useState(false)
   const time = useClock()
   const status = game.status === 'ACTIVE' && Date.parse(game.expires_at) <= time ? 'EXPIRED' : game.status
   const admin = game.role === 'admin'
   const editable = admin && status === 'ACTIVE'
   const active = game.players.filter(player => player.status === 'ACTIVE')
   const exited = game.players.filter(player => player.status === 'EXITED')
-  const open = (action: Action) => setDialog({ action, snapshot: game })
+  const handoff = game.admin_handoff && Date.parse(game.admin_handoff.expires_at) > time ? game.admin_handoff : null
+  const open = (action: Action) => {
+    if (action.type === 'exit' && action.player.id === game.admin_player_id) setHandoffOpen(true)
+    else setDialog({ action, snapshot: game })
+  }
   return <main className="shell dashboard">
     <section className="game-heading">
       <div>
@@ -134,11 +141,16 @@ export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
     </div>
 
     {status === 'EXPIRED' && <p className="notice">המשחק פג. אפשר לצפות ברשומות ולסיים את ההתחשבנות.</p>}
+    {editable && handoff && <div className="notice">
+      העברת הניהול ממתינה לאישור של {active.find(player => player.id === handoff.recipient_id)?.display_name}.
+      <button type="button" className="button secondary" onClick={() => setHandoffOpen(true)}>ניהול ההעברה</button>
+    </div>}
     <section className="roster" aria-labelledby="active-title">
       <div className="section-heading"><h2 id="active-title">שחקנים פעילים <span className="count">{active.length}</span></h2>
         {editable && <button type="button" className="button primary" onClick={() => open({ type: 'add-player' })}><UserPlus size={18} /> הוסף שחקן</button>}
       </div>
-      {active.length ? <div className="player-grid">{active.map(player => <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable} open={open} />)}</div>
+      {active.length ? <div className="player-grid">{active.map(player => <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable}
+        managesGame={player.id === game.admin_player_id} handingOff={Boolean(handoff) && player.id === game.admin_player_id} open={open} />)}</div>
         : <div className="empty panel"><span className="section-icon"><Spade size={23} /></span><h3>אין שחקנים פעילים</h3>{editable && <p>הוסיפו שחקן כדי לרשום את הרכישה הראשונה.</p>}</div>}
     </section>
 
@@ -152,7 +164,8 @@ export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
       {status !== 'COMPLETED' && <button className="button secondary" type="button" onClick={() => open({ type: 'extend' })}><Timer size={17} /> הארך משחק</button>}
       <button className="button quiet danger-text" type="button" onClick={() => open({ type: 'delete-game' })}><Trash2 size={17} /> מחק משחק</button>
     </div>}
-    {dialog && <ActionDialog action={dialog.action} game={dialog.snapshot} mutate={mutate} close={() => setDialog(undefined)} />}
+    {admin && dialog && <ActionDialog action={dialog.action} game={dialog.snapshot} mutate={mutate} close={() => setDialog(undefined)} />}
+    {editable && handoffOpen && <HandoffDialog game={{ ...game, admin_handoff: handoff }} mutate={mutate} close={() => setHandoffOpen(false)} />}
     {invite && <Invite game={game} close={() => setInvite(false)} />}
   </main>
 }

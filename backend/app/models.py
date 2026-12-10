@@ -22,7 +22,15 @@ def new_id() -> str:
 
 class Game(Base):
     __tablename__ = "games"
-    __table_args__ = (CheckConstraint("buy_in > 0"),)
+    __table_args__ = (
+        CheckConstraint("buy_in > 0"),
+        ForeignKeyConstraint(
+            ["id", "admin_player_id"],
+            ["players.game_id", "players.id"],
+            name="fk_games_admin_player",
+            use_alter=True,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(24), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(100))
@@ -34,6 +42,7 @@ class Game(Base):
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     version: Mapped[int] = mapped_column(BigInteger, default=1)
     draft: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
+    admin_player_id: Mapped[str | None] = mapped_column(String(24))
 
     @property
     def status(self) -> str:
@@ -90,6 +99,22 @@ class GameSession(Base):
     role: Mapped[str] = mapped_column(String(6))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+
+
+class AdminHandoff(Base):
+    __tablename__ = "admin_handoffs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["game_id", "recipient_id"], ["players.game_id", "players.id"], ondelete="CASCADE"
+        ),
+        CheckConstraint("final_chip_value >= 0"),
+    )
+
+    game_id: Mapped[str] = mapped_column(ForeignKey(Game.id, ondelete="CASCADE"), primary_key=True)
+    recipient_id: Mapped[str] = mapped_column(String(24))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    final_chip_value: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class RequestRecord(Base):

@@ -83,7 +83,7 @@ svg { flex-shrink: 0; }
 .entry-panel p.small { display: flex; align-items: center; gap: 7px; margin-block: 18px 0; }
 .join-wrap { padding-block: 30px; display: grid; gap: 10px; }
 .join-wrap > button { justify-self: start; }
-.role-switch { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; gap: 4px; border: 1px solid var(--line); background: #101b15; border-radius: 12px; margin-block: 16px; }
+.role-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px; gap: 4px; border: 1px solid var(--line); background: #101b15; border-radius: 12px; margin-block: 16px; }
 .role-switch button { min-height: 44px; border-radius: 8px; color: var(--muted); }
 .role-switch button[aria-pressed=true] { background: #2a4434; color: #e8fff0; }
 .state-panel { margin-block: 40px; padding: 22px; }
@@ -206,3 +206,7 @@ dialog form { margin-block-start: 12px; }
   .player-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .settlement-row { grid-template-columns: 1.12fr .9fr .85fr 1fr .9fr 1fr; }
 }
+
+label.participation-toggle { display: flex; flex-direction: row; align-items: center; min-height: 44px; }
+.participation-toggle input { appearance: auto; inline-size: 18px; block-size: 18px; min-height: 0; padding: 0; accent-color: var(--accent); }
+.player-identity .manager-tag { color: var(--accent); }

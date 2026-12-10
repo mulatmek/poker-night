@@ -7,7 +7,7 @@ from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
 from app.db import now
-from app.models import AuditLog, Game, GameSession, Player, Purchase, RequestRecord
+from app.models import AdminHandoff, AuditLog, Game, GameSession, Player, Purchase, RequestRecord
 
 ORIGIN = {"Origin": "http://localhost:5173"}
 SECRET = "0042"
@@ -291,3 +291,88 @@ def test_existing_admin_password_still_works(client, postgres):
     response = client.post(path + "/auth/admin", json={"secret": legacy_password})
     assert response.status_code == 200
     assert response.json()["role"] == "admin"
+
+
+def test_seated_administrator_hands_off_and_exits_once(client):
+    path, owner = create(client, admin_player={"name": "נועה", "method": "CASH"}, buy_in=3400)
+    creator = owner["Authorization"].split()[1]
+    second_admin = auth(client, path, "admin")
+    viewer = auth(client, path, "viewer")
+    other, _ = create(client)
+    original = client.get(path, headers=owner).json()
+    departing = original["players"][0]["id"]
+    assert original["admin_player_id"] == departing
+    assert original["totals"]["cash"] == 3400
+    assert len(original["players"][0]["purchases"]) == 1
+    exit_url = f"{path}/players/{departing}/exit"
+    assert (
+        mutate(client, "POST", exit_url, creator, 1, {"final_chip_value": 1700}).status_code == 409
+    )
+
+    game = add(client, path, creator, 1, name="מאיה", amount=3400)
+    recipient = game["players"][1]["id"]
+    invite = {"recipient_id": recipient, "final_chip_value": 1700, "code": str(uuid4())}
+    handoff_path = path + "/admin-handoff"
+    assert mutate(client, "POST", handoff_path, viewer, 2, invite).status_code == 403
+    started = mutate(client, "POST", handoff_path, creator, 2, invite)
+    assert started.status_code == 200, started.text
+    pending = started.json()
+    assert pending["admin_handoff"]["recipient_id"] == recipient
+    assert invite["code"] not in started.text
+    assert pending["players"][0]["status"] == "ACTIVE"
+    viewer_snapshot = client.get(path, headers=headers(viewer)).json()
+    assert viewer_snapshot["admin_handoff"] is None
+
+    def claim(url, pin):
+        return client.post(
+            url + "/admin-handoff/claim",
+            json={
+                "code": invite["code"],
+                "admin_password": pin,
+            },
+        )
+
+    assert claim(other, "0937").status_code == 401
+    assert claim(path, SECRET).status_code == 422
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        attempts = list(threads.map(lambda _: claim(path, "0937"), range(2)))
+    assert sorted(attempt.status_code for attempt in attempts) == [200, 401]
+    successor = next(attempt.json()["token"] for attempt in attempts if attempt.status_code == 200)
+    after = client.get(path, headers=headers(successor)).json()
+    assert after["admin_player_id"] == recipient
+    assert after["admin_handoff"] is None
+    assert after["players"][0]["status"] == "EXITED"
+    assert after["players"][0]["final"] == 1700
+    assert after["totals"]["cash"] == 3400
+    assert after["totals"]["purchased"] == 6800
+    for token in (creator, second_admin):
+        assert client.get(path, headers=headers(token)).json()["role"] == "viewer"
+        assert mutate(client, "DELETE", path, token, 4).status_code == 403
+    assert client.post(path + "/auth/admin", json={"secret": SECRET}).status_code == 401
+    assert client.post(path + "/auth/admin", json={"secret": "0937"}).status_code == 200
+    assert mutate(client, "DELETE", path, successor, 4).status_code == 204
+
+
+def test_handoff_expires_and_can_be_cancelled(client, postgres):
+    path, owner = create(client, admin_player={"name": "נועה"})
+    token = owner["Authorization"].split()[1]
+    handoff_path = path + "/admin-handoff"
+    game = client.get(path, headers=owner).json()
+    invite = {"recipient_id": game["admin_player_id"], "final_chip_value": 0, "code": str(uuid4())}
+    assert mutate(client, "POST", handoff_path, token, 1, invite).status_code == 422
+
+    game = add(client, path, token, 1)
+    invite["recipient_id"] = game["players"][1]["id"]
+    assert mutate(client, "POST", handoff_path, token, 2, invite).status_code == 200
+    assert mutate(client, "DELETE", handoff_path, token, 3).status_code == 200
+    claim = {"code": invite["code"], "admin_password": "0937"}
+    assert client.post(handoff_path + "/claim", json=claim).status_code == 401
+
+    assert mutate(client, "POST", handoff_path, token, 4, invite).status_code == 200
+    with postgres.begin() as db:
+        db.get(AdminHandoff, path.split("/")[-1]).expires_at = now() - timedelta(seconds=1)
+    assert client.post(handoff_path + "/claim", json=claim).status_code == 401
+    after = client.get(path, headers=owner).json()
+    assert after["role"] == "admin"
+    assert after["players"][0]["status"] == "ACTIVE"
+    assert after["admin_handoff"] is None

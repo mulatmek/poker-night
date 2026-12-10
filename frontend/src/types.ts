@@ -38,6 +38,8 @@ export type Game = {
   buy_in: number
   expires_at: string
   completed_at: string | null
+  admin_player_id: string | null
+  admin_handoff: { recipient_id: string; expires_at: string } | null
   players: Player[]
   draft: Record<string, number>
   totals: { purchased: number; cash: number; deferred: number; final: number; difference: number }

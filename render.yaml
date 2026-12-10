@@ -2,6 +2,7 @@ services:
   - type: web
     name: poker-night
     runtime: docker
+    branch: main
     region: frankfurt
     plan: free
     dockerfilePath: ./Dockerfile

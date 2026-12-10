@@ -128,3 +128,54 @@ test('viewer falls back to polling when the WebSocket is unavailable', async ({ 
     await context.close()
   }
 })
+
+test('a seated administrator hands off control before their exit is recorded', async ({ page, browser }) => {
+  await page.goto('/')
+  await page.getByLabel('שם המשחק').fill(name)
+  await page.getByLabel('קוד כניסה').fill(code)
+  await page.getByLabel('סיסמת מנהל').fill(secret)
+  await page.getByRole('checkbox', { name: 'אני משתתף גם כשחקן' }).check()
+  await page.getByLabel('השם שלי במשחק').fill('נועה')
+  await page.getByLabel('אמצעי תשלום').selectOption('CASH')
+  await page.getByRole('button', { name: 'פתח משחק חדש' }).click()
+
+  const manager = page.getByRole('article', { name: 'נועה', exact: true })
+  await expect(manager.getByText('מנהל המשחק')).toBeVisible()
+  await manager.getByRole('button', { name: 'יציאה', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'העברת ניהול ויציאה' })
+  await expect(dialog.getByText('כדי להעביר את הניהול, צריך לפחות עוד שחקן פעיל אחד.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'סגור' }).click()
+
+  await addPlayer(page, 'מאיה')
+  await manager.getByRole('button', { name: 'יציאה', exact: true }).click()
+  await dialog.getByLabel('מי יקבל את הניהול?').selectOption({ label: 'מאיה' })
+  await dialog.getByLabel('שווי הצ׳יפים של המנהל בשקלים').fill('25')
+  await dialog.getByRole('button', { name: 'יצירת קוד העברה' }).click()
+  const invitation = dialog.getByLabel('קוד חד־פעמי להעברה')
+  await expect(invitation).toHaveValue(/^[a-f0-9-]{36}$/)
+  const handoffCode = await invitation.inputValue()
+  await dialog.getByRole('button', { name: 'סגור' }).click()
+  await expect(manager.getByText('מנהל המשחק')).toBeVisible()
+  await expect(manager.getByText(/יצא /)).toHaveCount(0)
+
+  const context = await browser.newContext()
+  try {
+    const successor = await context.newPage()
+    await successor.goto(page.url())
+    await successor.getByRole('button', { name: 'קבלת ניהול', exact: true }).click()
+    await successor.getByLabel('קוד העברת ניהול').fill(handoffCode)
+    await successor.getByLabel('סיסמת מנהל חדשה').fill('0937')
+    await successor.getByRole('button', { name: 'אישור קבלת ניהול' }).click()
+    await expect(successor.getByText('מצב מנהל')).toBeVisible()
+    await expect(successor.getByRole('article', { name: 'מאיה', exact: true }).getByText('מנהל המשחק')).toBeVisible()
+    await expect(manager.getByText(/יצא /)).toBeVisible()
+    await expect(page.getByText('מצב מנהל')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'הוסף שחקן' })).toHaveCount(0)
+
+    await successor.getByRole('button', { name: 'מחק משחק' }).click()
+    await successor.getByRole('dialog').getByRole('button', { name: 'מחק משחק' }).click()
+    await expect(page.getByRole('heading', { name: 'המשחק אינו זמין' })).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})

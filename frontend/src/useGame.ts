@@ -125,7 +125,7 @@ export function useGame(id: string, token: string, onUnauthorized: () => void) {
       else setDeleted(true)
       return snapshot
     } catch (cause) {
-      if (cause instanceof ApiError && [401, 404, 409].includes(cause.status)) void reload()
+      if (cause instanceof ApiError && [401, 403, 404, 409].includes(cause.status)) void reload()
       throw cause
     }
   }, [accept, path, reload, token])

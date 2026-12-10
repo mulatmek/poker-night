@@ -2,12 +2,14 @@ import { useState, type FormEvent } from 'react'
 import { Banknote, CircleCheck, Clock3, KeyRound, Plus, ShieldCheck, Spade, UsersRound } from 'lucide-react'
 import { api, message, remember } from './api'
 import { agorot } from './format'
-import { Brand, Busy, ErrorMessage, formData, validation } from './ui'
-import type { Role, Session } from './types'
+import { Brand, Busy, ErrorMessage, formData, MethodSelect, validation } from './ui'
+import type { Method, Role, Session } from './types'
 
 export function Home() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [participate, setParticipate] = useState(false)
+  const [method, setMethod] = useState<Method>('SETTLE_LATER')
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = formData(event)
     if (busy) return
@@ -22,6 +24,7 @@ export function Home() {
         name: data.get('name'), buy_in: buyIn,
         access_code: code, admin_password: data.get('admin_password'),
         hours: Number(data.get('hours')),
+        admin_player: participate ? { name: data.get('admin_player_name'), method } : undefined,
       } })
       remember(response, code)
       window.location.assign('/game/' + response.game_id)
@@ -59,6 +62,12 @@ export function Home() {
             </div>
             <label>קוד כניסה<input name="access_code" minLength={4} maxLength={128} required autoComplete="off" /></label>
             <label>סיסמת מנהל<input name="admin_password" type="password" placeholder="4 ספרות" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} required autoComplete="new-password" /></label>
+            <label className="participation-toggle"><input type="checkbox" checked={participate} onChange={event => setParticipate(event.target.checked)} /> אני משתתף גם כשחקן</label>
+            {participate && <>
+              <label>השם שלי במשחק<input name="admin_player_name" required maxLength={100} /></label>
+              <p className="muted small">תירשם רכישה ראשונה במחיר הכניסה.</p>
+              <MethodSelect value={method} change={setMethod} />
+            </>}
           </fieldset>
           <ErrorMessage error={error} />
           <button className="button primary wide" disabled={busy}>
@@ -73,7 +82,7 @@ export function Home() {
 export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
   gameId: string; joined: (session: Session) => void; initialRole?: Role; onBack?: () => void
 }) {
-  const [role, setRole] = useState<Role>(initialRole)
+  const [role, setRole] = useState<Role | 'handoff'>(initialRole)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -82,8 +91,10 @@ export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
     setError('')
     try {
       const secret = String(data.get('secret'))
-      const response = await api<Session>('/games/' + gameId + '/auth/' + role, {
-        method: 'POST', body: { secret },
+      const path = role === 'handoff' ? '/admin-handoff/claim' : '/auth/' + role
+      const body = role === 'handoff' ? { code: secret.trim(), admin_password: data.get('new_pin') } : { secret }
+      const response = await api<Session>('/games/' + gameId + path, {
+        method: 'POST', body,
       })
       remember(response, role === 'viewer' ? secret.trim() : undefined)
       joined(response)
@@ -97,18 +108,22 @@ export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
     {onBack && <button className="button quiet" onClick={onBack}>חזרה למשחק</button>}
     <section className="panel entry-panel">
       <div className="section-icon">{role === 'admin' ? <ShieldCheck size={22} /> : <KeyRound size={22} />}</div>
-      <h1>{role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}</h1>
+      <h1>{role === 'handoff' ? 'קבלת ניהול' : role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}</h1>
       <div className="role-switch" aria-label="סוג התחברות">
         <button type="button" disabled={busy} aria-pressed={role === 'viewer'} onClick={() => { setRole('viewer'); setError('') }}>משתתף</button>
         <button type="button" disabled={busy} aria-pressed={role === 'admin'} onClick={() => { setRole('admin'); setError('') }}>מנהל</button>
+        <button type="button" disabled={busy} aria-pressed={role === 'handoff'} onClick={() => { setRole('handoff'); setError('') }}>קבלת ניהול</button>
       </div>
       <form onSubmit={submit}>
-        <label>{role === 'admin' ? 'סיסמת מנהל' : 'קוד כניסה'}
-          <input key={role} name="secret" type={role === 'admin' ? 'password' : 'text'} required maxLength={128} disabled={busy} autoComplete={role === 'admin' ? 'current-password' : 'off'} />
+        <label>{role === 'handoff' ? 'קוד העברת ניהול' : role === 'admin' ? 'סיסמת מנהל' : 'קוד כניסה'}
+          <input key={role} name="secret" type={role === 'admin' ? 'password' : 'text'} required maxLength={128} disabled={busy} autoComplete={role === 'admin' ? 'current-password' : 'off'} dir={role === 'handoff' ? 'ltr' : undefined} />
         </label>
+        {role === 'handoff' && <label>סיסמת מנהל חדשה
+          <input name="new_pin" type="password" inputMode="numeric" placeholder="4 ספרות" pattern="[0-9]{4}" maxLength={4} required disabled={busy} autoComplete="new-password" />
+        </label>}
         <ErrorMessage error={error} />
         <button className="button primary wide" disabled={busy}>
-          {busy ? <Busy>מתחברים לשרת, ייתכן שהשרת מתעורר…</Busy> : role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}
+          {busy ? <Busy>מתחברים לשרת, ייתכן שהשרת מתעורר…</Busy> : role === 'handoff' ? 'אישור קבלת ניהול' : role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}
         </button>
       </form>
       <p className="muted small"><Clock3 size={15} /> בחיבור הראשון ייתכן שהשרת יתעורר לאחר כדקה.</p>

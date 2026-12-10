@@ -1,11 +1,17 @@
 name: checks
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: poker-night-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -69,9 +75,11 @@ jobs:
       - name: Start the deployment image
         run: |
           docker build -t poker-night:ci .
-          docker run --rm -d --network host --name poker-night-ci \
-            -e DATABASE_URL -e RENDER_EXTERNAL_URL=http://localhost:8000 poker-night:ci
-          curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/api/v1/health
+          docker run -d --network host --name poker-night-ci \
+            -e DATABASE_URL -e RENDER_EXTERNAL_URL=http://localhost:8000 \
+            -e RENDER_GIT_COMMIT="$GITHUB_SHA" poker-night:ci
+          health=$(curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/api/v1/health)
+          jq -e --arg sha "$GITHUB_SHA" '.status == "ok" and .revision == $sha' <<< "$health"
       - run: npm run test:e2e
         working-directory: frontend
         env:
@@ -82,3 +90,6 @@ jobs:
           name: playwright-failure
           path: frontend/test-results/
           if-no-files-found: ignore
+      - name: Release container logs
+        if: failure()
+        run: docker logs poker-night-ci || true

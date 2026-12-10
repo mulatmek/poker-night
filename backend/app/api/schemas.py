@@ -15,10 +15,21 @@ AdminPIN = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")]
 Method = Literal["CASH", "SETTLE_LATER"]
 Role = Literal["viewer", "admin"]
 PlayerId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{24}$")]
+HandoffCode = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    ),
+]
 
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+
+class AdminPlayer(Input):
+    name: Name
+    method: Method = "SETTLE_LATER"
 
 
 class CreateGame(Input):
@@ -27,6 +38,7 @@ class CreateGame(Input):
     access_code: Code
     admin_password: AdminPIN
     hours: Hours = 24
+    admin_player: AdminPlayer | None = None
 
 
 class Credentials(Input):
@@ -48,6 +60,16 @@ class Rename(Input):
 
 class Chips(Input):
     final_chip_value: Money
+
+
+class StartHandoff(Chips):
+    recipient_id: PlayerId
+    code: HandoffCode
+
+
+class ClaimHandoff(Input):
+    code: HandoffCode
+    admin_password: AdminPIN
 
 
 class Duration(Input):
