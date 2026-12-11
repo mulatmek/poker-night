@@ -108,7 +108,9 @@ def exit_message(game: dict[str, Any], player: dict[str, Any]) -> str:
         )
         if amount
     ]
-    profit = player["profit"]
+    final_value = player.get("final_chip_value")
+    profit = player["profit"] if final_value is None else final_value - player["purchased"]
+    balance = player["balance"] if final_value is None else final_value - player["deferred"]
     outcome = (
         "ללא רווח או הפסד"
         if not profit
@@ -120,7 +122,7 @@ def exit_message(game: dict[str, Any], player: dict[str, Any]) -> str:
         f"רכישות: {len(player['purchases'])} · סך הכול {money(player['purchased'])}",
         f"שולם: {' · '.join(paid) if paid else 'טרם שולם'}",
         outcome,
-        balance_line(player["balance"] + received, "יתרה להתחשבנות"),
+        balance_line(balance + received, "יתרה להתחשבנות"),
         "",
     ]
     if game["status"] == "COMPLETED":

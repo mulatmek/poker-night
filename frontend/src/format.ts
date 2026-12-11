@@ -31,6 +31,19 @@ export function agorot(value: string): number | null {
   return amount <= 100_000_000_000 ? amount : null
 }
 
+export function chipCount(value: string): number | null {
+  const raw = value.trim()
+  if (!/^\d{1,12}$/.test(raw)) return null
+  const count = Number(raw)
+  return count <= 100_000_000_000 ? count : null
+}
+
+export function chipEstimate(count: number, buyIn: number, chipsPerBuyIn: number): number | null {
+  const size = BigInt(chipsPerBuyIn)
+  const value = (BigInt(count) * BigInt(buyIn) + size - 1n) / size
+  return value <= 100_000_000_000n ? Number(value) : null
+}
+
 export function jerusalem(timestamp: string) {
   return date.format(new Date(timestamp))
 }

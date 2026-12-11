@@ -75,6 +75,54 @@ def mutate(client, method, path, token, version, body=None):
     return client.request(method, path, headers=headers(token, version), json=body)
 
 
+def test_chip_counts_close_to_the_exact_pot_without_overstating_early_bit_debt(client):
+    path, admin_headers = create(
+        client,
+        buy_in=100,
+        chips_per_buy_in=3,
+        bit_group_url="https://www.bitpay.co.il/app/share-info?i=test-fixture",
+        bit_custodian="יעל",
+    )
+    token = admin_headers["Authorization"].split()[1]
+    game = add(client, path, token, 1, name="יוצא", amount=100)
+    debtor = game["players"][0]["id"]
+    game = add(client, path, token, 2, name="נשאר", amount=100)
+    winner = next(player["id"] for player in game["players"] if player["id"] != debtor)
+    player_path = f"{path}/players/{debtor}"
+    exit_response = mutate(client, "POST", player_path + "/exit", token, 3, {"final_chip_count": 1})
+    assert exit_response.is_success, exit_response.text
+    row = next(player for player in exit_response.json()["players"] if player["id"] == debtor)
+    assert row["final"] == 34 and row["bit_debt"] == 66
+    assert (
+        mutate(client, "PUT", player_path + "/bit-receipt", token, 4, {"amount": 67}).status_code
+        == 422
+    )
+    assert mutate(client, "PUT", player_path + "/bit-receipt", token, 4, {"amount": 66}).is_success
+
+    draft = path + "/settlement/draft"
+    assert mutate(client, "PUT", draft, token, 5, {"values": {winner: 166}}).status_code == 422
+    assert mutate(client, "PUT", draft, token, 5, {"chip_counts": {winner: 4}}).is_success
+    assert mutate(client, "POST", path + "/complete", token, 6).status_code == 422
+    balanced = mutate(client, "PUT", draft, token, 6, {"chip_counts": {winner: 5}}).json()
+    assert (balanced["chip_total"], balanced["chip_difference"], balanced["totals"]) == (
+        6,
+        0,
+        {"purchased": 200, "cash": 0, "deferred": 200, "final": 200, "bit": 0, "difference": 0},
+    )
+    completed = mutate(client, "POST", path + "/complete", token, 7)
+    assert completed.is_success, completed.text
+    result = completed.json()
+    assert result["balanced"] and result["totals"]["final"] == 200
+    assert {row["id"]: (row["final_chip_count"], row["final"]) for row in result["players"]} == {
+        debtor: (1, 33),
+        winner: (5, 167),
+    }
+    assert {(entry["amount"], entry.get("via_bit", False)) for entry in result["transfers"]} == {
+        (66, True),
+        (1, False),
+    }
+
+
 def test_bit_collection_only_routes_admin_verified_amount(client):
     link = "https://www.bitpay.co.il/app/share-info?i=test-fixture&j=true"
     path, admin_headers = create(client, bit_group_url=link, bit_custodian="יעל")

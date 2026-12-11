@@ -4,7 +4,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from app.domain.finance import PlayerFunds, totals, valid_purchase
+from app.domain.finance import (
+    PlayerFunds,
+    balanced_chip_values,
+    estimated_chip_value,
+    totals,
+    valid_purchase,
+)
 from app.domain.settlement import Transfer, route_bit, settle
 
 
@@ -19,6 +25,18 @@ def test_reference_settlement():
     assert [p.balance for p in players] == [15000, -5000, 0, 5000]
     assert totals(players).difference == 0
     assert settle(players) == [Transfer(None, "a", 15000), Transfer("b", "d", 5000)]
+
+
+def test_chip_ratios_and_rounding_conserve_the_pot():
+    assert estimated_chip_value(100, 3000, 200) == 1500
+    assert estimated_chip_value(1, 100, 3) == 34
+    assert balanced_chip_values({"b": 1, "c": 4, "a": 1}, 100, 3) == {
+        "a": 34,
+        "b": 33,
+        "c": 133,
+    }
+    with pytest.raises(ValueError):
+        balanced_chip_values({"a": 1}, 100, 3)
 
 
 def test_bit_pool_and_partial_receipt_conserve_each_recipient_credit():

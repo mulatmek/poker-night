@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import now
-from app.domain.finance import PlayerFunds, totals
+from app.domain.finance import PlayerFunds, balanced_chip_values, estimated_chip_value, totals
 from app.domain.settlement import route_bit, settle
 from app.models import AdminHandoff, CommunicationEvent, Game, Player, Purchase
 
@@ -41,6 +41,7 @@ def player_data(player: Player) -> dict[str, Any]:
         "joined_at": player.joined_at.isoformat(),
         "exited_at": player.exited_at.isoformat() if player.exited_at else None,
         "final_chip_value": player.final_chip_value,
+        "final_chip_count": player.final_chip_count,
     }
 
 
@@ -60,7 +61,7 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
             Purchase.created_at,
             Purchase.id,
         )
-    )
+    ).all()
     player_purchases: dict[str, list[dict[str, Any]]] = {player.id: [] for player in players}
     for purchase in purchases:
         player_purchases[purchase.player_id].append(purchase_data(purchase))
@@ -76,25 +77,50 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
     rows = []
     money = []
     draft = game.draft if role == "admin" and not game.completed_at else {}
+    chips_per_buy_in = game.chips_per_buy_in
+    counts = {
+        player.id: player.final_chip_count
+        for player in players
+        if player.final_chip_count is not None
+    }
+    chip_total = None
+    chip_difference = None
+    count_values: dict[str, int] = {}
+    if chips_per_buy_in is not None:
+        counts.update(draft)
+        chip_total = (
+            sum(purchase.amount // game.buy_in for purchase in purchases) * chips_per_buy_in
+        )
+        chip_difference = sum(counts.values()) - chip_total
+        if not game.completed_at:
+            if len(counts) == len(players) and chip_difference == 0:
+                count_values = balanced_chip_values(counts, game.buy_in, chips_per_buy_in)
+            else:
+                count_values = {
+                    pid: estimated_chip_value(count, game.buy_in, chips_per_buy_in)
+                    for pid, count in counts.items()
+                }
     missing = []
     for player in players:
         entries = player_purchases[player.id]
         cash = sum(p["amount"] for p in entries if p["method"] == "CASH")
         deferred = sum(p["amount"] for p in entries if p["method"] == "SETTLE_LATER")
         bit_paid = sum(p["amount"] for p in entries if p["method"] == "BIT")
-        final = (
-            player.final_chip_value
-            if player.final_chip_value is not None
-            else draft.get(
-                player.id,
+        if chips_per_buy_in is not None and not game.completed_at:
+            final = count_values.get(player.id)
+        else:
+            final = (
+                player.final_chip_value
+                if player.final_chip_value is not None
+                else draft.get(player.id)
             )
-        )
         if final is None:
             missing.append(player.id)
         funds = PlayerFunds(player.id, cash, deferred, final or 0, bit=bit_paid)
         money.append(funds)
         row = {
             **player_data(player),
+            "final_chip_count": counts.get(player.id),
             "purchases": entries,
             "purchased": funds.purchased,
             "cash": cash,
@@ -112,10 +138,13 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
                 updated_at=player.updated_at.isoformat(),
                 communication=messages.get(player.id, {}),
                 bit_received=player.bit_received,
+                bit_debt=max(0, deferred - player.final_chip_value)
+                if player.exited_at and player.final_chip_value is not None
+                else 0,
             )
         rows.append(row)
     summary = totals(money)
-    balanced = not missing and summary.difference == 0
+    balanced = not missing and summary.difference == 0 and chip_difference in (None, 0)
     handoff = db.get(AdminHandoff, game.id) if role == "admin" and game.status == "ACTIVE" else None
     snapshot = {
         "id": game.id,
@@ -123,6 +152,9 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         "role": role,
         "status": game.status,
         "buy_in": game.buy_in,
+        "chips_per_buy_in": chips_per_buy_in,
+        "chip_total": chip_total,
+        "chip_difference": chip_difference,
         "admin_player_id": game.admin_player_id,
         "admin_handoff": {"recipient_id": handoff.recipient_id, "expires_at": handoff.expires_at}
         if handoff and handoff.expires_at > now()

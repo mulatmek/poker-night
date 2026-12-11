@@ -3,7 +3,7 @@ import { Minus, Plus } from 'lucide-react'
 import { message } from './api'
 import { DuplicatePhone, PhoneField } from './contactDialogs'
 import { contactPicker, type Contact } from './contacts'
-import { agorot, inputMoney } from './format'
+import { agorot, chipCount, chipEstimate, inputMoney } from './format'
 import type { Game, Method, Player, Purchase } from './types'
 import type { Mutate } from './useGame'
 import { Amount, Busy, Dialog, ErrorMessage, formData, MethodSelect, validation } from './ui'
@@ -45,8 +45,11 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
   const destructive = ['remove-player', 'remove-purchase', 'delete-game'].includes(action.type)
   const isExit = action.type === 'exit' || action.type === 'correct-exit'
   const player = 'player' in action ? action.player : undefined
-  const [chips, setChips] = useState(action.type === 'correct-exit' && player?.final != null ? inputMoney(player.final) : '')
-  const chipValue = agorot(chips)
+  const ratio = game.chips_per_buy_in
+  const [chips, setChips] = useState(() => action.type !== 'correct-exit' ? ''
+    : ratio ? String(player?.final_chip_count ?? '') : player?.final != null ? inputMoney(player.final) : '')
+  const count = chipCount(chips)
+  const chipValue = ratio ? count === null ? null : chipEstimate(count, game.buy_in, ratio) : agorot(chips)
   const bitDebt = chipValue === null || !player ? 0 : Math.max(0, player.deferred - chipValue - (player.bit_received ?? 0))
   const nameField = action.type === 'add-player' || action.type === 'rename'
   const buyInLimit = Math.floor(100_000_000_000 / game.buy_in)
@@ -88,11 +91,11 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
         case 'remove-player': await mutate(playerPath, 'DELETE', game.version); break
         case 'exit':
         case 'correct-exit': {
-          const value = agorot(String(data.get('chips')))
-          if (value === null) validation('יש להזין שווי צ׳יפים תקין בשקלים.')
-          const snapshot = await mutate(playerPath + '/exit', action.type === 'exit' ? 'POST' : 'PATCH', game.version, { final_chip_value: value })
+          if (chipValue === null) validation(ratio ? 'יש להזין מספר תקין של ז׳יטונים שלמים.' : 'יש להזין שווי צ׳יפים תקין בשקלים.')
+          const snapshot = await mutate(playerPath + '/exit', action.type === 'exit' ? 'POST' : 'PATCH', game.version,
+            ratio ? { final_chip_count: count } : { final_chip_value: chipValue })
           const exited = snapshot?.players.find(entry => entry.id === player?.id)
-          if (snapshot?.bit_group_url && exited && (exited.balance ?? 0) < 0) {
+          if (snapshot?.bit_group_url && exited?.bit_debt) {
             onExit(exited)
             return
           }
@@ -141,7 +144,9 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
           </div>
           <MethodSelect value={method} change={setMethod} bit={Boolean(game.bit_group_url)} />
         </>}
-        {isExit && <label>שווי הצ׳יפים בשקלים<input name="chips" inputMode="decimal" dir="ltr" required value={chips} onChange={event => setChips(event.target.value)} autoFocus /></label>}
+        {isExit && <label>{ratio ? 'מספר ז׳יטונים ביציאה' : 'שווי הצ׳יפים בשקלים'}
+          <input name="chips" inputMode={ratio ? 'numeric' : 'decimal'} dir="ltr" required value={chips} onChange={event => setChips(event.target.value)} autoFocus /></label>}
+        {isExit && ratio && chipValue !== null && <p className="muted" aria-live="polite">שווי משוער <Amount value={chipValue} /></p>}
         {isExit && game.bit_group_url && bitDebt > 0 && <p className="notice">יתרת חוב ביציאה: <Amount value={bitDebt} />. קישור לקבוצת bit יופיע אחרי אישור היציאה.</p>}
         {action.type === 'extend' && <label>שעות להוספה<input name="hours" type="number" min={1} max={8760} required defaultValue={24} dir="ltr" /></label>}
       </fieldset>

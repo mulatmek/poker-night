@@ -4,6 +4,8 @@ A private, Hebrew RTL dashboard for tracking buy-ins, cash, player exits, and fi
 
 A creator can play in the game or just administer it. A seated administrator who chooses to exit must hand management to another active player. The recipient opens a private, single-use handoff link and sets a new PIN they can use to sign back in. Share the link only with the intended player. The former administrator’s chip value is recorded for final settlement when the handoff succeeds.
 
+New games default to 50 chips for a ₪50 entry. Set the number of chips issued per entry when creating the game. At exit and settlement, enter whole chips. Poker Night converts the counts to shekels and checks the ending count against all purchased chips. If the ratio produces fractional agorot, exit values are estimates and the final amounts distribute rounding so the pot balances exactly. Existing games that were created without a ratio retain shekel inputs. The deployment applies migration `0005` at startup.
+
 ## Contacts and WhatsApp
 
 An administrator can add an optional phone number, import selected contacts, and prepare editable WhatsApp messages. Each imported player and initial buy-in needs separate confirmation. Invitations include the viewer code after verification. Final personal messages use the game's settlement, including the cash pool. See the [communication guide](docs/contacts.md).

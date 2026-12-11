@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, CircleAlert, Coins, Flag, MessageCircle, Wallet } from 'lucide-react'
 import { ApiError, message } from './api'
 import { StatusPill } from './dashboard'
-import { agorot, inputMoney, jerusalem } from './format'
+import { agorot, chipCount, chipEstimate, inputMoney, jerusalem } from './format'
 import { MessagePreview, communicationLabels } from './messagePreview'
 import { ShareButtons, summaryText } from './sharing'
 import type { Game } from './types'
@@ -70,19 +70,26 @@ export function Settlement({ game, mutate, read }: { game: Game; mutate: Mutate;
   const savingRef = useRef(false)
   const finishingRef = useRef(false)
   const active = game.players.filter(player => player.status === 'ACTIVE')
+  const ratio = game.chips_per_buy_in
   const fields = edit?.fields ?? Object.fromEntries(active.map(player => [
-    player.id, player.final === null ? '' : inputMoney(player.final),
+    player.id, ratio ? String(player.final_chip_count ?? '') : player.final === null ? '' : inputMoney(player.final),
   ]))
   const conflict = edit !== undefined && edit.version !== game.version
   const rows = game.players.map(player => {
     const raw = fields[player.id] ?? ''
-    const final = editing && player.status === 'ACTIVE' ? agorot(raw) : player.final
-    return { player, final, invalid: editing && player.status === 'ACTIVE' && raw !== '' && final === null }
+    const pending = Boolean(edit && editing && player.status === 'ACTIVE')
+    const count = pending && ratio ? chipCount(raw) : player.final_chip_count
+    const final = !pending ? player.final : ratio
+      ? count === null ? null : chipEstimate(count, game.buy_in, ratio) : agorot(raw)
+    return { player, final, count, invalid: pending && raw !== '' && final === null }
   })
   const invalid = rows.some(row => row.invalid)
   const missing = rows.some(row => row.final === null)
   const finalTotal = rows.reduce((sum, row) => sum + (row.final ?? 0), 0)
-  const difference = finalTotal - game.totals.purchased
+  const difference = ratio ? rows.reduce((sum, row) => sum + (row.count ?? 0), 0) - (game.chip_total ?? 0)
+    : finalTotal - game.totals.purchased
+  const formattedDifference = ratio ? `${difference > 0 ? '+' : ''}${difference.toLocaleString('he-IL')} ז׳יטונים`
+    : <Amount value={difference} signed />
   const canFinish = editing && !edit && game.balanced && !saving
   const dashboardUrl = '/game/' + game.id
 
@@ -102,11 +109,11 @@ export function Settlement({ game, mutate, read }: { game: Game; mutate: Mutate;
       const values: Record<string, number> = {}
       for (const [id, value] of Object.entries(current.fields)) {
         if (value === '') continue
-        const parsed = agorot(value)
-        if (parsed === null) throw new ApiError(422, 'יש להזין סכומים תקינים.')
+        const parsed = ratio ? chipCount(value) : agorot(value)
+        if (parsed === null) throw new ApiError(422, 'יש להזין ערכים תקינים.')
         values[id] = parsed
       }
-      const snapshot = await mutate('/settlement/draft', 'PUT', current.version, { values })
+      const snapshot = await mutate('/settlement/draft', 'PUT', current.version, ratio ? { chip_counts: values } : { values })
       if (snapshot) {
         setEdit(undefined)
         sessionStorage.removeItem(storageKey)
@@ -117,7 +124,7 @@ export function Settlement({ game, mutate, read }: { game: Game; mutate: Mutate;
       savingRef.current = false
       setSaving(false)
     }
-  }, [mutate, storageKey])
+  }, [mutate, ratio, storageKey])
 
   useEffect(() => {
     if (!editing || !edit || conflict || invalid || saveError || saving) return
@@ -156,29 +163,30 @@ export function Settlement({ game, mutate, read }: { game: Game; mutate: Mutate;
       <div><span>סך הרכישות</span><strong><Amount value={game.totals.purchased} /></strong></div>
       <div><span>מזומן בקופה</span><strong className="accent"><Amount value={game.totals.cash} /></strong></div>
       <div><span>סך שווי הצ׳יפים</span><strong><Amount value={finalTotal} /></strong></div>
-      <div><span>פער בקופה</span><strong className={difference ? 'danger-text' : ''}><Amount value={difference} signed /></strong></div>
+      <div><span>פער בקופה</span><strong className={difference ? 'danger-text' : ''}>{formattedDifference}</strong></div>
     </div>
-    {difference !== 0 ? <p role="alert" className="notice danger"><CircleAlert size={20} /> קיים פער בקופה <strong><Amount value={difference} signed /></strong></p>
-      : missing ? <p className="notice"><Coins size={20} /> הזינו שווי צ׳יפים לכל השחקנים, כולל אפס.</p>
+    {difference !== 0 ? <p role="alert" className="notice danger"><CircleAlert size={20} /> קיים פער בקופה <strong>{formattedDifference}</strong></p>
+      : missing ? <p className="notice"><Coins size={20} /> {ratio ? 'הזינו את מספר הז׳יטונים לכל שחקן, כולל אפס.' : 'הזינו שווי צ׳יפים לכל השחקנים, כולל אפס.'}</p>
       : <p className="notice success"><Check size={19} /> הקופה מאוזנת</p>}
     <section className="panel settlement-panel">
       <div className="section-heading"><h2><Coins size={21} /> שווי צ׳יפים ותוצאות</h2>
         {editing && <span className="muted small" role="status">{saving ? 'שומר טיוטה…' : edit ? 'שינויים ממתינים לשמירה' : 'הטיוטה שמורה'}</span>}
       </div>
       {rows.length ? <div className="settlement-rows">
-        {rows.map(({ player, final, invalid }) => <article key={player.id} className="settlement-row">
+        {rows.map(({ player, final, count, invalid }) => <article key={player.id} className="settlement-row">
           <div className="settlement-player"><strong>{player.display_name}</strong>{player.status === 'EXITED' && <span className="count">יצא</span>}</div>
           <div><span>סך הרכישות</span><strong><Amount value={player.purchased} /></strong></div>
           <div><span>מזומן</span><strong><Amount value={player.cash} /></strong></div>
-          {editing && player.status === 'ACTIVE' ? <label>שווי צ׳יפים (₪)
-            <input aria-label={'שווי צ׳יפים עבור ' + player.display_name} inputMode="decimal" dir="ltr" value={fields[player.id] ?? ''}
+          {editing && player.status === 'ACTIVE' ? <label>{ratio ? 'מספר ז׳יטונים' : 'שווי צ׳יפים (₪)'}
+            <input aria-label={(ratio ? 'מספר ז׳יטונים עבור ' : 'שווי צ׳יפים עבור ') + player.display_name} inputMode={ratio ? 'numeric' : 'decimal'} dir="ltr" value={fields[player.id] ?? ''}
               aria-invalid={invalid} disabled={saving || finishing || conflict} onChange={event => update(player.id, event.target.value)} />
-          </label> : <div><span>שווי צ׳יפים</span><strong><Amount value={final ?? 0} /></strong></div>}
+            {ratio && final !== null && <small>שווי <Amount value={final} /></small>}
+          </label> : <div><span>{ratio && count !== null ? `${count.toLocaleString('he-IL')} ז׳יטונים` : 'שווי צ׳יפים'}</span><strong><Amount value={final ?? 0} /></strong></div>}
           <div><span>רווח והפסד</span><strong className={final !== null && final < player.purchased ? 'danger-text' : 'accent'}>{final === null ? '—' : <Amount value={final - player.purchased} signed />}</strong></div>
           <div><span>יתרה להתחשבנות</span><strong>{final === null ? '—' : <Amount value={final - player.deferred} signed />}</strong></div>
         </article>)}
       </div> : <p className="muted">אין שחקנים במשחק.</p>}
-      {editing && invalid && <ErrorMessage error="יש להזין סכומים עם עד שתי ספרות אחרי הנקודה." />}
+      {editing && invalid && <ErrorMessage error={ratio ? 'יש להזין מספר תקין של ז׳יטונים שלמים.' : 'יש להזין סכומים עם עד שתי ספרות אחרי הנקודה.'} />}
       {editing && saveError && <ErrorMessage error={saveError} />}
       {editing && conflict && !saving && <div className="notice danger">
         המשחק עודכן ממכשיר אחר. יש לטעון את הטיוטה העדכנית לפני השמירה.

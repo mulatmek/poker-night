@@ -84,7 +84,7 @@ export function MessagePreview({ game, player, initial, mutate, read, close }: {
   if (financial && preview?.key === previewKey) template = preview.text
   const entryPurchase = player?.purchases[0]
   const bitDue = kind === 'invitation' && entryPurchase?.method === 'SETTLE_LATER' ? entryPurchase.amount
-    : kind === 'exit' ? Math.max(0, -(player?.balance ?? 0) - (player?.bit_received ?? 0)) : 0
+    : kind === 'exit' ? Math.max(0, (player?.bit_debt ?? 0) - (player?.bit_received ?? 0)) : 0
   const bitUrl = game.role === 'admin' && bitDue > 0 ? game.bit_group_url : undefined
   if (template && bitUrl) {
     const instructions = kind === 'invitation'

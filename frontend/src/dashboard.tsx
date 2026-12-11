@@ -158,7 +158,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
     return <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable}
       managesGame={player.id === game.admin_player_id} handingOff={Boolean(handoff) && player.id === game.admin_player_id} open={open}
       editContact={admin && status !== 'EXPIRED' ? () => setEditContact(player.id) : undefined}
-      bitReceipt={admin && game.bit_group_url && player.status === 'EXITED' && (player.balance ?? 0) < 0
+      bitReceipt={admin && game.bit_group_url && player.status === 'EXITED' && Boolean(player.bit_debt)
         ? () => setBitPlayerId(player.id) : undefined}
       preview={admin ? () => setPreview({ playerId: player.id, type: status === 'COMPLETED' ? 'final'
         : game.bit_group_url && player.status === 'EXITED' ? 'exit' : 'invitation' }) : undefined} />
@@ -168,7 +168,8 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
       <div>
         <div className="heading-meta"><StatusPill status={status} />{status === 'ACTIVE' && <span className="muted"><Clock3 size={16} /> {remaining(game.expires_at, time)}</span>}</div>
         <h1>{game.name}</h1>
-        <p className="game-buy"><Coins size={18} /> מחיר כניסה <Amount value={game.buy_in} /></p>
+        <p className="game-buy"><Coins size={18} /> מחיר כניסה <Amount value={game.buy_in} />
+          {game.chips_per_buy_in && <span>· {game.chips_per_buy_in.toLocaleString('he-IL')} ז׳יטונים</span>}</p>
       </div>
       <div className="game-actions">
         <button className="button secondary" type="button" onClick={() => setInvite(admin ? 'invitation' : 'link')}><Share2 size={18} /> שתף משחק</button>

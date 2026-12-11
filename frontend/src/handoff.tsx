@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { message } from './api'
-import { agorot, copy } from './format'
+import { agorot, chipCount, chipEstimate, copy, money } from './format'
 import type { Game } from './types'
 import { Dialog, ErrorMessage, formData } from './ui'
 import type { Mutate } from './useGame'
@@ -12,7 +12,11 @@ export function HandoffDialog({ game, mutate, close }: { game: Game; mutate: Mut
   const [showMessage, setShowMessage] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [chips, setChips] = useState('')
   const running = useRef(false)
+  const ratio = game.chips_per_buy_in
+  const count = chipCount(chips)
+  const estimate = ratio && count !== null ? chipEstimate(count, game.buy_in, ratio) : null
   const candidates = game.players.filter(player => player.status === 'ACTIVE' && player.id !== game.admin_player_id)
   const recipient = candidates.find(player => player.id === issued?.recipientId && player.id === game.admin_handoff?.recipient_id)
   const code = recipient ? issued?.code : undefined
@@ -33,15 +37,16 @@ export function HandoffDialog({ game, mutate, close }: { game: Game; mutate: Mut
         close()
         return
       }
-      const value = agorot(String(data?.get('chips')))
+      const value = ratio ? estimate : agorot(chips)
       if (value === null) {
-        setError('יש להזין שווי צ׳יפים תקין בשקלים.')
+        setError(ratio ? 'יש להזין מספר תקין של ז׳יטונים שלמים.' : 'יש להזין שווי צ׳יפים תקין בשקלים.')
         return
       }
       const nextCode = crypto.randomUUID()
       const recipientId = String(data?.get('successor') ?? '')
       await mutate('/admin-handoff', method, game.version, {
-        code: nextCode, recipient_id: recipientId, final_chip_value: value,
+        code: nextCode, recipient_id: recipientId,
+        ...(ratio ? { final_chip_count: count } : { final_chip_value: value }),
       })
       setIssued({ code: nextCode, recipientId })
       setNotice('')
@@ -89,7 +94,9 @@ export function HandoffDialog({ game, mutate, close }: { game: Game; mutate: Mut
               {candidates.map(player => <option key={player.id} value={player.id}>{player.display_name}</option>)}
             </select>
           </label>
-          <label>שווי הצ׳יפים של המנהל בשקלים<input name="chips" inputMode="decimal" dir="ltr" required /></label>
+          <label>{ratio ? 'מספר הז׳יטונים של המנהל' : 'שווי הצ׳יפים של המנהל בשקלים'}
+            <input name="chips" inputMode={ratio ? 'numeric' : 'decimal'} dir="ltr" required value={chips} onChange={event => setChips(event.target.value)} /></label>
+          {estimate !== null && <p className="muted" aria-live="polite">שווי משוער {money(estimate)}</p>}
         </fieldset>
         <div className="dialog-buttons">
           <button type="submit" className="button primary" disabled={pending}>{game.admin_handoff ? 'יצירת קישור חדש' : 'יצירת קישור להעברה'}</button>

@@ -26,6 +26,7 @@ class Game(Base):
     __tablename__ = "games"
     __table_args__ = (
         CheckConstraint("buy_in > 0"),
+        CheckConstraint("chips_per_buy_in > 0", name="ck_games_chips_per_buy_in_positive"),
         ForeignKeyConstraint(
             ["id", "admin_player_id"],
             ["players.game_id", "players.id"],
@@ -37,6 +38,7 @@ class Game(Base):
     id: Mapped[str] = mapped_column(String(24), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(100))
     buy_in: Mapped[int] = mapped_column(BigInteger)
+    chips_per_buy_in: Mapped[int | None] = mapped_column(BigInteger)
     code_hash: Mapped[str] = mapped_column(String(255))
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
@@ -63,6 +65,7 @@ class Player(Base):
         UniqueConstraint("game_id", "id"),
         UniqueConstraint("game_id", "display_name"),
         CheckConstraint("final_chip_value >= 0"),
+        CheckConstraint("final_chip_count >= 0", name="ck_players_final_chip_count_nonnegative"),
         CheckConstraint("exited_at IS NULL OR final_chip_value IS NOT NULL"),
         CheckConstraint("bit_received >= 0", name="ck_players_bit_received_nonnegative"),
     )
@@ -74,6 +77,7 @@ class Player(Base):
     joined_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     exited_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     final_chip_value: Mapped[int | None] = mapped_column(BigInteger)
+    final_chip_count: Mapped[int | None] = mapped_column(BigInteger)
     bit_received: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     phone_number: Mapped[str | None] = mapped_column(String(16))
     contact_identity_id: Mapped[str | None] = mapped_column(String(24))
@@ -121,12 +125,16 @@ class AdminHandoff(Base):
             ["game_id", "recipient_id"], ["players.game_id", "players.id"], ondelete="CASCADE"
         ),
         CheckConstraint("final_chip_value >= 0"),
+        CheckConstraint(
+            "final_chip_count >= 0", name="ck_admin_handoffs_final_chip_count_nonnegative"
+        ),
     )
 
     game_id: Mapped[str] = mapped_column(ForeignKey(Game.id, ondelete="CASCADE"), primary_key=True)
     recipient_id: Mapped[str] = mapped_column(String(24))
     code_hash: Mapped[str] = mapped_column(String(64))
     final_chip_value: Mapped[int] = mapped_column(BigInteger)
+    final_chip_count: Mapped[int | None] = mapped_column(BigInteger)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 

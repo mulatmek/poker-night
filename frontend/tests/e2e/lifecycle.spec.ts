@@ -4,11 +4,15 @@ const name = 'ערב חמישי'
 const secret = '0042'
 const code = 'חברים123'
 
-async function createGame(page: Page, bitLink?: string) {
+async function createGame(page: Page, bitLink?: string, chips?: { buyIn: string; count: string }) {
   await page.goto('/')
   await page.getByLabel('שם המשחק').fill(name)
   await page.getByLabel('קוד כניסה').fill(code)
   await page.getByLabel('סיסמת מנהל').fill(secret)
+  if (chips) {
+    await page.getByLabel('מחיר כניסה (₪)').fill(chips.buyIn)
+    await page.getByLabel('ז׳יטונים לכל כניסה').fill(chips.count)
+  }
   if (bitLink) {
     await page.getByText('קבוצת איסוף ב־bit (אופציונלי)').click()
     await page.getByLabel('קישור לקבוצת bit').fill(bitLink)
@@ -38,7 +42,7 @@ test('admin records bit at entry and confirms an exit receipt before sharing set
 
   await debtor.getByRole('button', { name: 'יציאה', exact: true }).click()
   const exit = page.getByRole('dialog', { name: 'יציאה מהמשחק' })
-  await exit.getByLabel('שווי הצ׳יפים בשקלים').fill('0')
+  await exit.getByLabel('מספר ז׳יטונים ביציאה').fill('0')
   await expect(exit.getByText('יתרת חוב ביציאה:', { exact: false })).toContainText('50')
   await exit.getByRole('button', { name: 'אישור', exact: true }).click()
   const receipt = page.getByRole('dialog', { name: 'קבלת כסף בקבוצת bit' })
@@ -53,7 +57,7 @@ test('admin records bit at entry and confirms an exit receipt before sharing set
   await expect(preview.getByLabel('תצוגה מקדימה')).toHaveValue(/אפשר להעביר 34\.99 ₪ לקופת bit של יעל.*או לשלם ישירות לשחקנים/)
   await preview.getByRole('button', { name: 'סגור' }).click()
   await page.getByRole('link', { name: 'סיים משחק' }).click()
-  await page.getByLabel('שווי צ׳יפים עבור אור').fill('100')
+  await page.getByLabel('מספר ז׳יטונים עבור אור').fill('100')
   await page.getByRole('button', { name: 'אישור סיום משחק' }).click()
   await page.getByRole('dialog', { name: 'סיום המשחק' }).getByRole('button', { name: 'סיים משחק', exact: true }).click()
   await page.getByRole('listitem').filter({ hasText: 'אור' }).getByRole('button', { name: 'תצוגה והעתקת הודעה' }).click()
@@ -72,7 +76,7 @@ async function addPlayer(page: Page, player: string, cash = false, phone?: strin
 }
 
 test('mobile RTL game with three sessions, returning player and balanced settlement', async ({ page, browser }) => {
-  const url = await createGame(page)
+  const url = await createGame(page, undefined, { buyIn: '30', count: '200' })
   expect(url).toMatch(/\/game\/[\w-]{24}$/)
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
   await expect(page.locator('html')).toHaveAttribute('lang', 'he')
@@ -114,7 +118,8 @@ test('mobile RTL game with three sessions, returning player and balanced settlem
     await expect(player.getByText('2 כניסות')).toBeVisible()
 
     await player.getByRole('button', { name: 'יציאה', exact: true }).click()
-    await page.getByLabel('שווי הצ׳יפים בשקלים').fill('0')
+    await page.getByLabel('מספר ז׳יטונים ביציאה').fill('10')
+    await expect(page.getByText('שווי משוער')).toContainText('1.5')
     await page.getByRole('dialog').getByRole('button', { name: 'אישור', exact: true }).click()
     await expect(player.getByText(/יצא /)).toBeVisible()
     await addPlayer(page, 'דני')
@@ -123,14 +128,14 @@ test('mobile RTL game with three sessions, returning player and balanced settlem
     await expect(page.getByText('מצב מנהל')).toBeVisible()
 
     await page.getByRole('link', { name: 'סיים משחק' }).click()
-    const chips = page.getByLabel('שווי צ׳יפים עבור דני (2)')
-    await chips.fill('100')
+    const chips = page.getByLabel('מספר ז׳יטונים עבור דני (2)')
+    await chips.fill('400')
     await expect(page.getByRole('alert')).toContainText('קיים פער בקופה')
     await expect(page.getByRole('button', { name: 'אישור סיום משחק' })).toBeDisabled()
     await expect(page.getByText('הטיוטה שמורה')).toBeVisible()
     await page.reload()
-    await expect(chips).toHaveValue('100')
-    await chips.fill('150')
+    await expect(chips).toHaveValue('400')
+    await chips.fill('590')
     await expect(page.getByRole('button', { name: 'אישור סיום משחק' })).toBeEnabled()
     await page.getByRole('button', { name: 'אישור סיום משחק' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'סיים משחק', exact: true }).click()
@@ -144,6 +149,7 @@ test('mobile RTL game with three sessions, returning player and balanced settlem
     const summary = await viewer.evaluate(() => navigator.clipboard.readText())
     expect(summary).toContain('קופת המזומן')
     expect(summary).toContain('דני (2)')
+    expect(summary).toContain('58.5 ₪')
     expect(summary).toContain('הקופה מאוזנת')
     await expect(viewer.getByRole('button', { name: 'אישור סיום משחק' })).toHaveCount(0)
 
@@ -204,7 +210,7 @@ test('a seated administrator hands off control before their exit is recorded', a
   await addPlayer(page, 'מאיה', false, '050-1234567')
   await manager.getByRole('button', { name: 'יציאה', exact: true }).click()
   await dialog.getByLabel('מי יקבל את הניהול?').selectOption({ label: 'מאיה' })
-  await dialog.getByLabel('שווי הצ׳יפים של המנהל בשקלים').fill('25')
+  await dialog.getByLabel('מספר הז׳יטונים של המנהל').fill('25')
   await dialog.getByRole('button', { name: 'יצירת קישור להעברה' }).click()
   expect(await page.evaluate(() => sessionStorage.getItem('mockHandoffChat'))).toBeNull()
   await dialog.getByRole('button', { name: 'העתק הודעה ופתח בוואטסאפ' }).click()
@@ -328,11 +334,11 @@ test('private invitation, VCF confirmation, and final settlement sharing', async
 
     await page.getByRole('article', { name: 'נועה', exact: true }).getByRole('button', { name: 'יציאה', exact: true }).click()
     const exit = page.getByRole('dialog', { name: 'יציאה מהמשחק' })
-    await exit.getByLabel('שווי הצ׳יפים בשקלים').fill('100')
+    await exit.getByLabel('מספר ז׳יטונים ביציאה').fill('100')
     await exit.getByRole('button', { name: 'אישור', exact: true }).click()
     await expect(exit).toBeHidden()
     await page.getByRole('link', { name: 'סיים משחק' }).click()
-    await page.getByLabel('שווי צ׳יפים עבור אור').fill('0')
+    await page.getByLabel('מספר ז׳יטונים עבור אור').fill('0')
     await page.getByRole('button', { name: 'אישור סיום משחק' }).click()
     await page.getByRole('dialog', { name: 'סיום המשחק' }).getByRole('button', { name: 'סיים משחק', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'שליחת התחשבנות לשחקנים' })).toBeVisible()

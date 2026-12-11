@@ -14,7 +14,7 @@ export function BitReceiptDialog({ game, player, mutate, close }: {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const running = useRef(false)
-  const debt = Math.max(0, -(player.balance ?? 0))
+  const debt = player.bit_debt ?? 0
   const received = player.bit_received ?? 0
   const remaining = debt - received
   const instructions = `${player.display_name}, יתרת החוב שלך היא ${money(remaining)}. אפשר לשלם לקבוצת bit של ${game.bit_custodian}:\n${game.bit_group_url}`

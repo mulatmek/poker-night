@@ -27,6 +27,7 @@ export type Player = {
   deferred: number
   buy_ins: number
   final: number | null
+  final_chip_count: number | null
   profit: number | null
   balance: number | null
   phone_number?: string | null
@@ -34,6 +35,7 @@ export type Player = {
   updated_at?: string
   communication?: Partial<Record<MessageType, CommunicationStatus>>
   bit_received?: number
+  bit_debt?: number
 }
 
 export type Transfer = { source: string | null; recipient: string; amount: number; via_bit?: true }
@@ -45,6 +47,8 @@ export type Game = {
   status: Status
   version: number
   buy_in: number
+  chips_per_buy_in: number | null
+  chip_total: number | null
   expires_at: string
   completed_at: string | null
   admin_player_id: string | null

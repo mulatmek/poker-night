@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.db import db_session, now
-from app.domain.finance import valid_purchase
+from app.domain.finance import estimated_chip_value, valid_purchase
 from app.domain.messages import financial_message
 from app.models import (
     AdminHandoff,
@@ -27,6 +27,7 @@ from app.realtime import publish
 
 from .contact_schemas import CommunicationInput, ContactInput, GroupInput, MessageInput
 from .schemas import (
+    MAX_AMOUNT,
     BitReceipt,
     Chips,
     ClaimHandoff,
@@ -201,11 +202,36 @@ def create_player(db: Session, game: Game, data: PlayerInput) -> Player:
     return player
 
 
-def record_exit(db: Session, game: Game, player: Player, value: int) -> None:
+def chip_value(game: Game, count: int) -> int:
+    assert game.chips_per_buy_in is not None
+    value = estimated_chip_value(count, game.buy_in, game.chips_per_buy_in)
+    if value > MAX_AMOUNT:
+        raise HTTPException(422, "שווי הז׳יטונים גבוה מדי.")
+    return value
+
+
+def exit_values(game: Game, data: Chips) -> tuple[int, int | None]:
+    if (
+        game.chips_per_buy_in is None
+        and data.final_chip_value is not None
+        and data.final_chip_count is None
+    ):
+        return data.final_chip_value, None
+    if (
+        game.chips_per_buy_in is not None
+        and data.final_chip_count is not None
+        and data.final_chip_value is None
+    ):
+        return chip_value(game, data.final_chip_count), data.final_chip_count
+    raise HTTPException(422, "יש להזין את ערך היציאה ביחידות שהוגדרו למשחק.")
+
+
+def record_exit(db: Session, game: Game, player: Player, value: int, count: int | None) -> None:
     before = player_data(player)
     event = "player_updated" if player.exited_at else "player_exited"
     player.exited_at = player.exited_at or now()
     player.final_chip_value = value
+    player.final_chip_count = count
     without_draft_player(game, player.id)
     audit(db, game, event, "player", player.id, before, player_data(player))
 
@@ -230,6 +256,7 @@ def create_game(data: CreateGame, request: Request, db: DB) -> dict[str, str]:
     game = Game(
         name=data.name,
         buy_in=data.buy_in,
+        chips_per_buy_in=data.chips_per_buy_in,
         code_hash=hash_secret(data.access_code),
         password_hash=hash_secret(data.admin_password),
         expires_at=now() + timedelta(hours=data.hours),
@@ -293,7 +320,7 @@ def start_handoff(game_id: str, data: StartHandoff, db: DB, bearer: Bearer, vers
         db.add(handoff)
     handoff.recipient_id = recipient.id
     handoff.code_hash = digest(data.code)
-    handoff.final_chip_value = data.final_chip_value
+    handoff.final_chip_value, handoff.final_chip_count = exit_values(game, data)
     handoff.expires_at = now() + timedelta(minutes=15)
     audit(db, game, "admin_handoff_started", "game", game.id, after={"recipient_id": recipient.id})
     return changed(db, game, "admin_handoff_started")
@@ -330,7 +357,7 @@ def claim_handoff(game_id: str, data: ClaimHandoff, request: Request, db: DB):
     if verify_secret(game.password_hash, data.admin_password):
         raise HTTPException(422, "יש לבחור סיסמת מנהל חדשה ושונה מהקודמת.")
     game.password_hash = hash_secret(data.admin_password)
-    record_exit(db, game, departing, handoff.final_chip_value)
+    record_exit(db, game, departing, handoff.final_chip_value, handoff.final_chip_count)
     game.admin_player_id = recipient.id
     db.delete(handoff)
     db.execute(
@@ -530,7 +557,8 @@ def exit_player(
     if handoff and handoff.recipient_id == player.id:
         db.delete(handoff)
     require_no_bit_receipt(player)
-    record_exit(db, game, player, data.final_chip_value)
+    value, count = exit_values(game, data)
+    record_exit(db, game, player, value, count)
     event = "player_updated" if correction else "player_exited"
     return changed(db, game, event)
 
@@ -546,6 +574,7 @@ def undo_exit(game_id: str, player_id: str, db: DB, bearer: Bearer, version: Ver
     before = player_data(player)
     player.exited_at = None
     player.final_chip_value = None
+    player.final_chip_count = None
     audit(db, game, "player_exit_reverted", "player", player.id, before, player_data(player))
     return changed(db, game, "player_exit_reverted")
 
@@ -596,11 +625,19 @@ def save_draft(game_id: str, data: Draft, db: DB, bearer: Bearer, version: Versi
             )
         )
     )
-    if data.values.keys() - eligible:
+    if game.chips_per_buy_in is None and data.chip_counts is None and data.values is not None:
+        values = data.values
+    elif game.chips_per_buy_in is not None and data.values is None and data.chip_counts is not None:
+        values = data.chip_counts
+        for count in values.values():
+            chip_value(game, count)
+    else:
+        raise HTTPException(422, "יש להזין ערכי סיום ביחידות שהוגדרו למשחק.")
+    if values.keys() - eligible:
         raise HTTPException(422, "ערכי הסיום חייבים להיות של שחקנים פעילים במשחק.")
-    if game.draft == data.values:
+    if game.draft == values:
         return game_state(db, game, "admin")
-    game.draft = data.values
+    game.draft = values
     return changed(db, game, "settlement_draft_saved")
 
 
@@ -613,9 +650,10 @@ def complete(game_id: str, db: DB, bearer: Bearer, version: Version):
         raise HTTPException(422, "יש למלא את שווי הצ׳יפים לכל השחקנים.")
     if not snapshot["balanced"]:
         raise HTTPException(422, "קיים פער בקופה. יש לתקן אותו לפני סיום המשחק.")
+    results = {row["id"]: row for row in snapshot["players"]}
     for player in db.scalars(select(Player).where(Player.game_id == game.id)):
-        if player.exited_at is None:
-            player.final_chip_value = game.draft[player.id]
+        player.final_chip_value = results[player.id]["final"]
+        player.final_chip_count = results[player.id]["final_chip_count"]
     game.completed_at = now()
     game.draft = {}
     handoff = db.get(AdminHandoff, game.id)

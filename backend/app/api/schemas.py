@@ -55,6 +55,7 @@ class AdminPlayer(Input):
 class CreateGame(Input):
     name: Name
     buy_in: PositiveMoney = 5000
+    chips_per_buy_in: PositiveMoney | None = None
     access_code: Code
     admin_password: AdminPIN
     hours: Hours = 24
@@ -98,7 +99,8 @@ class Rename(Input):
 
 
 class Chips(Input):
-    final_chip_value: Money
+    final_chip_value: Money | None = None
+    final_chip_count: Money | None = None
 
 
 class BitReceipt(Input):
@@ -125,4 +127,5 @@ class Duration(Input):
 
 
 class Draft(Input):
-    values: Annotated[dict[PlayerId, Money], Field(max_length=2000)]
+    values: Annotated[dict[PlayerId, Money], Field(max_length=2000)] | None = None
+    chip_counts: Annotated[dict[PlayerId, Money], Field(max_length=2000)] | None = None

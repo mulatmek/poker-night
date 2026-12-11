@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Banknote, CircleCheck, Clock3, KeyRound, Plus, ShieldCheck, Spade, UsersRound } from 'lucide-react'
 import { api, message, remember } from './api'
-import { agorot } from './format'
+import { agorot, chipCount } from './format'
 import { Brand, Busy, ErrorMessage, formData, MethodSelect, validation } from './ui'
 import type { Method, Role, Session } from './types'
 import { cacheViewerCode } from './viewerCode'
@@ -20,10 +20,12 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
     try {
       const buyIn = agorot(String(data.get('buy_in')))
       if (!buyIn) validation('יש להזין מחיר כניסה חיובי בשקלים.')
+      const chipsPerBuyIn = chipCount(String(data.get('chips_per_buy_in')))
+      if (!chipsPerBuyIn) validation('יש להזין מספר שלם וחיובי של ז׳יטונים לכניסה.')
       const code = String(data.get('access_code')).trim()
       if (code.length < 4) validation('קוד הכניסה צריך לכלול לפחות ארבעה תווים.')
       const response = await api<Session>('/games', { method: 'POST', body: {
-        name: data.get('name'), buy_in: buyIn,
+        name: data.get('name'), buy_in: buyIn, chips_per_buy_in: chipsPerBuyIn,
         access_code: code, admin_password: data.get('admin_password'),
         hours: Number(data.get('hours')),
         admin_player: participate ? { name: data.get('admin_player_name'), method } : undefined,
@@ -63,8 +65,9 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
             <label>שם המשחק<input name="name" placeholder="למשל, פוקר בחמישי" required maxLength={100} /></label>
             <div className="form-columns">
               <label>מחיר כניסה (₪)<input name="buy_in" dir="ltr" defaultValue="50" inputMode="decimal" required /></label>
-              <label>משך המשחק בשעות<input name="hours" dir="ltr" type="number" min={1} max={8760} defaultValue={24} required /></label>
+              <label>ז׳יטונים לכל כניסה<input name="chips_per_buy_in" dir="ltr" defaultValue="50" inputMode="numeric" required /></label>
             </div>
+            <label>משך המשחק בשעות<input name="hours" dir="ltr" type="number" min={1} max={8760} defaultValue={24} required /></label>
             <label>קוד כניסה<input name="access_code" minLength={4} maxLength={128} required autoComplete="off" /></label>
             <label>סיסמת מנהל<input name="admin_password" type="password" placeholder="4 ספרות" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} required autoComplete="new-password" /></label>
             <label className="participation-toggle"><input type="checkbox" checked={participate} onChange={event => setParticipate(event.target.checked)} /> אני משתתף גם כשחקן</label>

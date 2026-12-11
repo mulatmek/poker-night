@@ -51,3 +51,25 @@ def totals(players: Iterable[PlayerFunds]) -> Totals:
 
 def valid_purchase(amount: int, buy_in: int) -> bool:
     return buy_in > 0 and amount > 0 and amount % buy_in == 0
+
+
+def estimated_chip_value(count: int, buy_in: int, chips_per_buy_in: int) -> int:
+    """Round up before settlement so an early payment cannot exceed the final debt."""
+    return (count * buy_in + chips_per_buy_in - 1) // chips_per_buy_in
+
+
+def balanced_chip_values(
+    counts: dict[str, int], buy_in: int, chips_per_buy_in: int
+) -> dict[str, int]:
+    """Distribute whole agorot for a balanced chip count, using largest remainders."""
+    values = {}
+    remainders = []
+    for player, count in counts.items():
+        values[player], remainder = divmod(count * buy_in, chips_per_buy_in)
+        remainders.append((remainder, player))
+    spare, fraction = divmod(sum(remainder for remainder, _ in remainders), chips_per_buy_in)
+    if fraction:
+        raise ValueError("Chip values do not sum to whole agorot")
+    for _, player in sorted(remainders, key=lambda entry: (-entry[0], entry[1]))[:spare]:
+        values[player] += 1
+    return values
