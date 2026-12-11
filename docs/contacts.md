@@ -18,6 +18,12 @@ Associate a game with an existing group by saving an HTTPS invitation link from 
 
 Keep a returning player's entries separate. A normalized phone match prompts a duplicate-invitation warning. To prepare a combined final message, explicitly link entries for the same person in the contact editor, then select the linked entries option in the message preview. The message uses the original external transfers for those entries, including cash-pool transfers. Transfers between two entries of the same person cancel in their personal message. The game's canonical plan stays intact.
 
+## Optional bit collection
+
+When creating a game, the administrator can paste one bit collection link with an open amount and name the person holding the collection. At entry, the administrator can record verified bit payments, cash, or settlement later. A private invitation for an unpaid entry includes the collection link. On exit, the administrator can share the link and remaining debt in the player's private exit message. Viewers have read access. Only an administrator can record the cumulative amount actually received. Use zero to correct a receipt when no money was received or the full amount was returned. Changing the exit, removing the player, or editing their purchases requires correcting any recorded receipt first.
+
+The settlement allocates confirmed receipts in the existing transfer order. Private final messages direct recipients to the named collection holder for confirmed portions and list any remaining direct transfers separately. The named holder stays the same during admin handoff. Poker Night records amounts manually. WhatsApp and bit are opened by the user. Migration `0004` adds the optional collection and receipt fields, and the existing deployment applies it at startup.
+
 ## Database upgrade
 
 Revision `0003` adds optional game-scoped contacts, the group link, and minimal communication status. Existing games and players are preserved. Docker and Render apply the migration at startup. For a native development database, run `uv run alembic upgrade head` from `backend`. Game deletion also deletes its contact and communication data. Reverting the database to revision `0002` removes the new fields and status records.

@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from anyio.from_thread import run
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.db import db_session, now
@@ -27,6 +27,7 @@ from app.realtime import publish
 
 from .contact_schemas import CommunicationInput, ContactInput, GroupInput, MessageInput
 from .schemas import (
+    BitReceipt,
     Chips,
     ClaimHandoff,
     CreateGame,
@@ -169,9 +170,11 @@ def display_name(db: Session, game: Game, name: str, player_id: str = "") -> str
     return candidate
 
 
-def check_purchase(game: Game, amount: int) -> None:
-    if not valid_purchase(amount, game.buy_in):
+def check_purchase(game: Game, data: PurchaseInput) -> None:
+    if not valid_purchase(data.amount, game.buy_in):
         raise HTTPException(422, "סכום הרכישה חייב להיות כפולה של מחיר הכניסה.")
+    if data.method == "BIT" and not game.bit_group_url:
+        raise HTTPException(422, "אפשר לרשום תשלום ב־bit רק במשחק עם קבוצת איסוף.")
 
 
 def without_draft_player(game: Game, player_id: str) -> None:
@@ -179,7 +182,7 @@ def without_draft_player(game: Game, player_id: str) -> None:
 
 
 def create_player(db: Session, game: Game, data: PlayerInput) -> Player:
-    check_purchase(game, data.amount)
+    check_purchase(game, data)
     player = Player(
         game_id=game.id,
         name=data.name,
@@ -207,6 +210,11 @@ def record_exit(db: Session, game: Game, player: Player, value: int) -> None:
     audit(db, game, event, "player", player.id, before, player_data(player))
 
 
+def require_no_bit_receipt(player: Player) -> None:
+    if player.bit_received:
+        raise HTTPException(409, "יש לתקן תחילה את סכום הקבלה שאושר ב־bit.")
+
+
 @router.get("/health")
 def health(db: DB) -> dict[str, str]:
     db.execute(select(1))
@@ -225,6 +233,8 @@ def create_game(data: CreateGame, request: Request, db: DB) -> dict[str, str]:
         code_hash=hash_secret(data.access_code),
         password_hash=hash_secret(data.admin_password),
         expires_at=now() + timedelta(hours=data.hours),
+        bit_group_url=data.bit_group_url,
+        bit_custodian=data.bit_custodian,
     )
     db.add(game)
     db.flush()
@@ -415,6 +425,7 @@ def remove_player(game_id: str, player_id: str, db: DB, bearer: Bearer, version:
     game, _ = authorized(db, game_id, bearer, write=True)
     mutation(game, version)
     player = get_player(db, game, player_id)
+    require_no_bit_receipt(player)
     if player.id == game.admin_player_id:
         raise HTTPException(409, HANDOFF_REQUIRED)
     purchases = db.scalars(
@@ -453,7 +464,7 @@ def add_purchase(
         handoff = db.get(AdminHandoff, game.id)
         if handoff and handoff.expires_at > now():
             raise HTTPException(409, "בטלו את העברת הניהול לפני רכישה נוספת למנהל.")
-    check_purchase(game, data.amount)
+    check_purchase(game, data)
     purchase = Purchase(
         game_id=game.id, player_id=player.id, amount=data.amount, method=data.method
     )
@@ -475,7 +486,9 @@ def edit_purchase(
     game, _ = authorized(db, game_id, bearer, write=True)
     mutation(game, version)
     purchase = get_purchase(db, game, purchase_id)
-    check_purchase(game, data.amount)
+    if game.bit_group_url:
+        require_no_bit_receipt(get_player(db, game, purchase.player_id))
+    check_purchase(game, data)
     before = purchase_data(purchase)
     purchase.amount, purchase.method, purchase.updated_at = data.amount, data.method, now()
     audit(db, game, "purchase_corrected", "purchase", purchase.id, before, purchase_data(purchase))
@@ -487,6 +500,8 @@ def remove_purchase(game_id: str, purchase_id: str, db: DB, bearer: Bearer, vers
     game, _ = authorized(db, game_id, bearer, write=True)
     mutation(game, version)
     purchase = get_purchase(db, game, purchase_id)
+    if game.bit_group_url:
+        require_no_bit_receipt(get_player(db, game, purchase.player_id))
     audit(db, game, "purchase_removed", "purchase", purchase.id, purchase_data(purchase))
     db.delete(purchase)
     return changed(db, game, "purchase_removed")
@@ -514,6 +529,7 @@ def exit_player(
     handoff = db.get(AdminHandoff, game.id)
     if handoff and handoff.recipient_id == player.id:
         db.delete(handoff)
+    require_no_bit_receipt(player)
     record_exit(db, game, player, data.final_chip_value)
     event = "player_updated" if correction else "player_exited"
     return changed(db, game, event)
@@ -526,11 +542,46 @@ def undo_exit(game_id: str, player_id: str, db: DB, bearer: Bearer, version: Ver
     player = get_player(db, game, player_id)
     if not player.exited_at:
         raise HTTPException(409, "השחקן עדיין פעיל.")
+    require_no_bit_receipt(player)
     before = player_data(player)
     player.exited_at = None
     player.final_chip_value = None
     audit(db, game, "player_exit_reverted", "player", player.id, before, player_data(player))
     return changed(db, game, "player_exit_reverted")
+
+
+@router.put("/games/{game_id}/players/{player_id}/bit-receipt")
+def confirm_bit_receipt(
+    game_id: str, player_id: str, data: BitReceipt, db: DB, bearer: Bearer, version: Version
+):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version, expired=True, completed=True)
+    player = get_player(db, game, player_id)
+    if not game.bit_group_url or not player.exited_at or player.final_chip_value is None:
+        raise HTTPException(409, "אישור קבלה זמין רק לאחר יציאה במשחק עם קבוצת bit.")
+    deferred = db.scalar(
+        select(func.coalesce(func.sum(Purchase.amount), 0)).where(
+            Purchase.game_id == game.id,
+            Purchase.player_id == player.id,
+            Purchase.method == "SETTLE_LATER",
+        )
+    )
+    if data.amount > max(0, (deferred or 0) - player.final_chip_value):
+        raise HTTPException(422, "הסכום שאושר ב־bit גבוה מהחוב ביציאה.")
+    before = player.bit_received
+    if before == data.amount:
+        return game_state(db, game, "admin")
+    player.bit_received = data.amount
+    audit(
+        db,
+        game,
+        "bit_receipt_confirmed",
+        "player",
+        player.id,
+        {"amount": before},
+        {"amount": data.amount},
+    )
+    return changed(db, game, "bit_receipt_confirmed")
 
 
 @router.put("/games/{game_id}/settlement/draft")

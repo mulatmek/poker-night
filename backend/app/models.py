@@ -46,6 +46,8 @@ class Game(Base):
     draft: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
     admin_player_id: Mapped[str | None] = mapped_column(String(24))
     whatsapp_group_invite_url: Mapped[str | None] = mapped_column(Text)
+    bit_group_url: Mapped[str | None] = mapped_column(Text)
+    bit_custodian: Mapped[str | None] = mapped_column(String(100))
     viewer_code_version: Mapped[int] = mapped_column(BigInteger, default=1, server_default="1")
 
     @property
@@ -62,6 +64,7 @@ class Player(Base):
         UniqueConstraint("game_id", "display_name"),
         CheckConstraint("final_chip_value >= 0"),
         CheckConstraint("exited_at IS NULL OR final_chip_value IS NOT NULL"),
+        CheckConstraint("bit_received >= 0", name="ck_players_bit_received_nonnegative"),
     )
 
     id: Mapped[str] = mapped_column(String(24), primary_key=True, default=new_id)
@@ -71,6 +74,7 @@ class Player(Base):
     joined_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     exited_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     final_chip_value: Mapped[int | None] = mapped_column(BigInteger)
+    bit_received: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     phone_number: Mapped[str | None] = mapped_column(String(16))
     contact_identity_id: Mapped[str | None] = mapped_column(String(24))
     updated_at: Mapped[datetime] = mapped_column(
@@ -87,7 +91,7 @@ class Purchase(Base):
             ondelete="CASCADE",
         ),
         CheckConstraint("amount > 0"),
-        CheckConstraint("method IN ('CASH', 'SETTLE_LATER')"),
+        CheckConstraint("method IN ('CASH', 'BIT', 'SETTLE_LATER')", name="purchases_method_check"),
     )
 
     id: Mapped[str] = mapped_column(String(24), primary_key=True, default=new_id)

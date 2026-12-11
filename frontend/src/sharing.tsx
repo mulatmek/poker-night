@@ -18,7 +18,7 @@ export function summaryText(game: Game) {
     '',
     '💸 העברות לביצוע:',
     ...(game.transfers.length ? game.transfers.map(transfer => {
-      const payer = transfer.source ? names.get(transfer.source) : 'קופת המזומן'
+      const payer = transfer.via_bit ? 'קופת bit' : transfer.source ? names.get(transfer.source) : 'קופת המזומן'
       return payer + ' משלם ל־' + names.get(transfer.recipient) + ': ' + money(transfer.amount)
     }) : ['אין העברות לביצוע.']),
     '',

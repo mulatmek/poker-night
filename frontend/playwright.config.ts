@@ -1,6 +1,13 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const deployedUrl = process.env.PLAYWRIGHT_BASE_URL
+const baseURL = deployedUrl ?? 'http://localhost:5173'
+const localServer = ['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname)
+
+function localClient(ip: string) {
+  // Keep the two simulated clients in separate rate-limit buckets on the test server.
+  return localServer ? { 'X-Forwarded-For': ip } : undefined
+}
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -8,13 +15,13 @@ export default defineConfig({
   timeout: 60_000,
   reporter: 'list',
   use: {
-    baseURL: deployedUrl ?? 'http://localhost:5173',
+    baseURL,
     trace: 'retain-on-failure',
     channel: process.env.PLAYWRIGHT_CHANNEL,
   },
   projects: [
-    { name: 'android-chromium', use: { ...devices['Pixel 7'] } },
-    { name: 'iphone-viewport', use: { ...devices['iPhone 13'], browserName: 'chromium' } },
+    { name: 'android-chromium', use: { ...devices['Pixel 7'], extraHTTPHeaders: localClient('192.0.2.10') } },
+    { name: 'iphone-viewport', use: { ...devices['iPhone 13'], browserName: 'chromium', extraHTTPHeaders: localClient('192.0.2.11') } },
   ],
   webServer: deployedUrl ? undefined : [
     {

@@ -5,7 +5,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from app.domain.finance import PlayerFunds, totals, valid_purchase
-from app.domain.settlement import Transfer, settle
+from app.domain.settlement import Transfer, route_bit, settle
 
 
 def test_reference_settlement():
@@ -19,6 +19,21 @@ def test_reference_settlement():
     assert [p.balance for p in players] == [15000, -5000, 0, 5000]
     assert totals(players).difference == 0
     assert settle(players) == [Transfer(None, "a", 15000), Transfer("b", "d", 5000)]
+
+
+def test_bit_pool_and_partial_receipt_conserve_each_recipient_credit():
+    players = [
+        PlayerFunds("baruch", 0, 5000, 0, bit=5000),
+        PlayerFunds("yael", 0, 5000, 15000),
+    ]
+    transfers = settle(players)
+    assert totals(players).difference == 0
+    assert route_bit(transfers, {"baruch": 1501}) == [
+        {"source": "baruch", "recipient": "yael", "amount": 6501, "via_bit": True},
+        {"source": "baruch", "recipient": "yael", "amount": 3499},
+    ]
+    with pytest.raises(ValueError):
+        route_bit(transfers, {"baruch": 5001})
 
 
 @pytest.mark.parametrize(

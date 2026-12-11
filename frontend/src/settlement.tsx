@@ -24,8 +24,8 @@ function Transfers({ game }: { game: Game }) {
   const names = new Map(game.players.map(player => [player.id, player.display_name]))
   return <section className="panel settlement-panel">
     <h2><Wallet size={21} /> העברות לביצוע</h2>
-    {game.transfers.length ? <ol className="transfer-list">{game.transfers.map(({ source, recipient, amount }) => <li key={(source ?? 'cash') + recipient}>
-      <span><strong>{source ? names.get(source) : 'קופת המזומן'}</strong> משלם ל־<strong>{names.get(recipient)}</strong></span>
+    {game.transfers.length ? <ol className="transfer-list">{game.transfers.map(({ source, recipient, amount, via_bit }) => <li key={(source ?? 'cash') + recipient + (via_bit ? 'bit' : '')}>
+      <span><strong>{via_bit ? 'קופת bit' : source ? names.get(source) : 'קופת המזומן'}</strong> {via_bit ? 'משלמת ל־' : 'משלם ל־'}<strong>{names.get(recipient)}</strong></span>
       <strong className="accent"><Amount value={amount} /></strong>
     </li>)}</ol> : <p className="muted">אין העברות לביצוע.</p>}
   </section>
@@ -40,15 +40,17 @@ function SettlementCommunication({ game, mutate, read }: { game: Game; mutate: M
       <button type="button" className="button secondary" onClick={() => setSelection('group')}>שתף בקבוצת וואטסאפ</button>
     </div>
     <ul className="transfer-list communication-list">
-      {game.players.map(entry => <li key={entry.id}>
+      {game.players.map(entry => {
+        const balance = (entry.balance ?? 0) + (entry.bit_received ?? 0)
+        return <li key={entry.id}>
         <div><strong>{entry.display_name}</strong>
           <div className="muted small">{entry.communication?.final ? communicationLabels[entry.communication.final] : 'טרם נשלח'}</div>
         </div>
-        <span>{entry.balance ? <>{entry.balance < 0 ? 'לתשלום ' : 'לקבלה '}<Amount value={Math.abs(entry.balance)} /></> : 'מאוזן'}</span>
+        <span>{balance ? <>{balance < 0 ? 'לתשלום ' : 'לקבלה '}<Amount value={Math.abs(balance)} /></> : 'מאוזן'}</span>
         <button type="button" className="button secondary" onClick={() => setSelection(entry.id)}>
           {entry.phone_number ? 'הכנת הודעה אישית' : 'תצוגה והעתקת הודעה'}
         </button>
-      </li>)}
+      </li>})}
     </ul>
     {(player || selection === 'group') && <MessagePreview game={game} player={player}
       initial={player ? 'final' : 'group_final'} mutate={mutate} read={read} close={() => setSelection(undefined)} />}

@@ -4,6 +4,7 @@ import {
   MessageCircle, Share2, Spade, Timer, Trash2, UserPlus, UsersRound, Wallet,
 } from 'lucide-react'
 import { ActionDialog, type Action } from './actions'
+import { BitReceiptDialog } from './bitReceipt'
 import { ContactDialog, ContactImportDialog } from './contactDialogs'
 import type { Contact } from './contacts'
 import { jerusalem } from './format'
@@ -11,7 +12,7 @@ import { HandoffDialog } from './handoff'
 import { MessagePreview } from './messagePreview'
 import { GameLink } from './sharing'
 import type { Game, MessageType, Player, Status } from './types'
-import { Amount } from './ui'
+import { Amount, methodLabels } from './ui'
 import type { Mutate, ReadGame } from './useGame'
 
 export const statuses = { ACTIVE: 'משחק פעיל', EXPIRED: 'פג תוקף המשחק', COMPLETED: 'משחק הושלם' }
@@ -44,9 +45,10 @@ export function StatusPill({ status }: { status: Status }) {
   </span>
 }
 
-function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = false, open, editContact, preview }: {
+function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = false, open, editContact, preview, bitReceipt }: {
   player: Player; buyIn: number; admin: boolean; managesGame?: boolean; handingOff?: boolean; open: (action: Action) => void
   editContact?: () => void; preview?: () => void
+  bitReceipt?: () => void
 }) {
   const exited = player.status === 'EXITED'
   return <article className="panel player-card" aria-label={player.display_name}>
@@ -83,6 +85,7 @@ function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = fa
     <div className="player-finance">
       <div><span>סך הרכישות</span><strong><Amount value={player.purchased} /></strong></div>
       <div><span>שולם במזומן</span><strong><Amount value={player.cash} /></strong></div>
+      {!!player.bit_paid && <div><span>שולם ב־bit</span><strong><Amount value={player.bit_paid} /></strong></div>}
       <div><span>לתשלום בסיום</span><strong><Amount value={player.deferred} /></strong></div>
     </div>
     {exited && <dl className="exit-values">
@@ -90,11 +93,14 @@ function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = fa
       <div><dt>רווח והפסד</dt><dd className={(player.profit ?? 0) < 0 ? 'danger-text' : 'accent'}><Amount value={player.profit ?? 0} signed /></dd></div>
       <div><dt>יתרה להתחשבנות</dt><dd><Amount value={player.balance ?? 0} signed /></dd></div>
     </dl>}
+    {bitReceipt && <div className="contact-actions">
+      <button type="button" className="button secondary" onClick={bitReceipt}>קבוצת bit ואישור קבלה</button>
+    </div>}
     <details className="purchase-log">
       <summary><span>פירוט רכישות <span className="count">{player.purchases.length}</span></span><ChevronDown size={17} /></summary>
       {player.purchases.length ? <ul>
         {player.purchases.map(purchase => <li key={purchase.id}>
-          <div><strong><Amount value={purchase.amount} /></strong><span>{purchase.method === 'CASH' ? 'מזומן' : 'לתשלום בסיום'} · {jerusalem(purchase.created_at)}</span></div>
+          <div><strong><Amount value={purchase.amount} /></strong><span>{purchase.method === 'BIT' ? 'bit' : methodLabels[purchase.method]} · {jerusalem(purchase.created_at)}</span></div>
           {admin && <div className="log-actions">
             <button type="button" className="button quiet" onClick={() => open({ type: 'edit-purchase', purchase })}>תיקון</button>
             <button type="button" className="icon-button danger-text" aria-label="מחק רכישה" onClick={() => open({ type: 'remove-purchase', purchase })}><Trash2 size={16} /></button>
@@ -124,6 +130,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
   const [preview, setPreview] = useState<{ playerId: string; type: MessageType; fromAdd?: boolean }>()
   const dialogKey = useRef(0)
   const [handoffOpen, setHandoffOpen] = useState(false)
+  const [bitPlayerId, setBitPlayerId] = useState<string>()
   const time = useClock()
   const status = game.status === 'ACTIVE' && Date.parse(game.expires_at) <= time ? 'EXPIRED' : game.status
   const admin = game.role === 'admin'
@@ -132,6 +139,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
   const exited = game.players.filter(player => player.status === 'EXITED')
   const editingContact = game.players.find(player => player.id === editContact)
   const previewPlayer = game.players.find(player => player.id === preview?.playerId)
+  const bitPlayer = game.players.find(player => player.id === bitPlayerId && player.status === 'EXITED')
   const handoff = game.admin_handoff && Date.parse(game.admin_handoff.expires_at) > time ? game.admin_handoff : null
   function showAction(action: Action, snapshot = game) {
     setDialog({ action, snapshot, key: ++dialogKey.current })
@@ -150,7 +158,10 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
     return <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable}
       managesGame={player.id === game.admin_player_id} handingOff={Boolean(handoff) && player.id === game.admin_player_id} open={open}
       editContact={admin && status !== 'EXPIRED' ? () => setEditContact(player.id) : undefined}
-      preview={admin ? () => setPreview({ playerId: player.id, type: status === 'COMPLETED' ? 'final' : 'invitation' }) : undefined} />
+      bitReceipt={admin && game.bit_group_url && player.status === 'EXITED' && (player.balance ?? 0) < 0
+        ? () => setBitPlayerId(player.id) : undefined}
+      preview={admin ? () => setPreview({ playerId: player.id, type: status === 'COMPLETED' ? 'final'
+        : game.bit_group_url && player.status === 'EXITED' ? 'exit' : 'invitation' }) : undefined} />
   }
   return <main className="shell dashboard">
     <section className="game-heading">
@@ -169,6 +180,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
     <div className="metrics" aria-label="סיכום כספי">
       <Metric label="סך הרכישות" value={<Amount value={game.totals.purchased} />} icon={<Wallet size={21} />} />
       <Metric label="מזומן בקופה" value={<Amount value={game.totals.cash} />} icon={<Banknote size={21} />} tone="emerald" />
+      {!!game.totals.bit && <Metric label="רכישות ששולמו ב־bit" value={<Amount value={game.totals.bit} />} icon={<Wallet size={21} />} />}
       <Metric label="לתשלום בסיום" value={<Amount value={game.totals.deferred} />} icon={<CreditCard size={21} />} tone="gold" />
       <Metric label="שחקנים פעילים" value={active.length} icon={<UsersRound size={21} />} />
     </div>
@@ -201,6 +213,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
     </div>}
     {admin && dialog && <ActionDialog key={dialog.key} action={dialog.action} game={dialog.snapshot} mutate={mutate}
       close={() => dialog.action.type === 'add-player' ? nextContact() : setDialog(undefined)}
+      onExit={player => { setDialog(undefined); setBitPlayerId(player.id) }}
       onImport={() => { setDialog(undefined); setQueued([]); setImporting(true) }}
       onAdded={(snapshot, sendInvite) => {
         if (sendInvite && snapshot.created_player_id && snapshot.players.some(player => player.id === snapshot.created_player_id)) {
@@ -208,6 +221,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
           setPreview({ playerId: snapshot.created_player_id, type: 'invitation', fromAdd: true })
         } else nextContact(snapshot)
       }} />}
+    {admin && game.bit_group_url && bitPlayer && <BitReceiptDialog game={game} player={bitPlayer} mutate={mutate} close={() => setBitPlayerId(undefined)} />}
     {editable && handoffOpen && <HandoffDialog game={{ ...game, admin_handoff: handoff }} mutate={mutate} close={() => setHandoffOpen(false)} />}
     {editable && importing && <ContactImportDialog game={game} close={() => setImporting(false)}
       accept={contacts => { setImporting(false); nextContact(game, contacts) }} />}

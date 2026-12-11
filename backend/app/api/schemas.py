@@ -1,6 +1,15 @@
+import re
 from typing import Annotated, Literal
+from urllib.parse import parse_qs, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.domain.contacts import normalize_phone
 
@@ -14,7 +23,7 @@ Name = Annotated[
 ]
 Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=128)]
 AdminPIN = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")]
-Method = Literal["CASH", "SETTLE_LATER"]
+Method = Literal["CASH", "BIT", "SETTLE_LATER"]
 Role = Literal["viewer", "admin"]
 PlayerId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{24}$")]
 HandoffCode = Annotated[
@@ -50,6 +59,25 @@ class CreateGame(Input):
     admin_password: AdminPIN
     hours: Hours = 24
     admin_player: AdminPlayer | None = None
+    bit_group_url: (
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None
+    ) = None
+    bit_custodian: Name | None = None
+
+    @model_validator(mode="after")
+    def bit_collection(self) -> "CreateGame":
+        if self.bit_group_url is None and self.bit_custodian is None:
+            return self
+        link = self.bit_group_url or ""
+        if (
+            self.bit_custodian
+            and re.fullmatch(r"https://(?:www\.)?bitpay\.co\.il/app/share-info\?[!-~]+", link)
+            and "\\" not in link
+        ):
+            url = urlsplit(link)
+            if not url.fragment and parse_qs(url.query).get("i"):
+                return self
+        raise ValueError("invalid bit collection")
 
 
 class Credentials(Input):
@@ -71,6 +99,10 @@ class Rename(Input):
 
 class Chips(Input):
     final_chip_value: Money
+
+
+class BitReceipt(Input):
+    amount: Money
 
 
 class StartHandoff(Chips):

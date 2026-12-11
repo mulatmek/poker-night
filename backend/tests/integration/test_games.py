@@ -75,6 +75,45 @@ def mutate(client, method, path, token, version, body=None):
     return client.request(method, path, headers=headers(token, version), json=body)
 
 
+def test_bit_collection_only_routes_admin_verified_amount(client):
+    link = "https://www.bitpay.co.il/app/share-info?i=test-fixture&j=true"
+    path, admin_headers = create(client, bit_group_url=link, bit_custodian="יעל")
+    token = admin_headers["Authorization"].split()[1]
+    viewer = auth(client, path, "viewer")
+    game = add(client, path, token, 1, name="ברוך")
+    debtor = game["players"][0]["id"]
+    game = add(client, path, token, 2, name="אור")
+    winner = next(p["id"] for p in game["players"] if p["id"] != debtor)
+    player_path = f"{path}/players/{debtor}"
+    receipt_path = player_path + "/bit-receipt"
+    assert mutate(client, "PUT", receipt_path, token, 3, {"amount": 1501}).status_code == 409
+    assert mutate(
+        client, "POST", player_path + "/exit", token, 3, {"final_chip_value": 0}
+    ).is_success
+    preview = {"player_id": winner, "message_type": "final"}
+    assert mutate(
+        client, "PUT", path + "/settlement/draft", token, 4, {"values": {winner: 10000}}
+    ).is_success
+    assert mutate(client, "POST", path + "/complete", token, 5).is_success
+    before = client.post(path + "/messages/preview", headers=admin_headers, json=preview).json()[
+        "message"
+    ]
+    assert "מברוך: 50 ₪" in before
+    assert "קבוצת bit" not in before
+    assert mutate(client, "PUT", receipt_path, viewer, 6, {"amount": 1501}).status_code == 403
+    assert mutate(client, "PUT", receipt_path, token, 6, {"amount": 5001}).status_code == 422
+    assert mutate(client, "PUT", receipt_path, token, 6, {"amount": 1501}).is_success
+    assert mutate(client, "PUT", receipt_path, token, 6, {"amount": 2000}).status_code == 409
+    after = client.post(path + "/messages/preview", headers=admin_headers, json=preview).json()[
+        "message"
+    ]
+    assert "מגיעים לך 15.01 ₪ מברוך" in after and "לפנות ליעל" in after
+    assert "מברוך: 34.99 ₪" in after and link not in after
+    viewer_game = client.get(path, headers=headers(viewer)).json()
+    assert "bit_group_url" not in viewer_game and "bit_custodian" not in viewer_game
+    assert {item["amount"] for item in viewer_game["transfers"]} == {1501, 3499}
+
+
 def test_auth_roles_secrets_and_rate_limit(client, postgres):
     path, admin_headers = create(client)
     game_id = path.split("/")[-1]

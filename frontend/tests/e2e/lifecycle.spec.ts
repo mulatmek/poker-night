@@ -4,15 +4,62 @@ const name = 'ערב חמישי'
 const secret = '0042'
 const code = 'חברים123'
 
-async function createGame(page: Page) {
+async function createGame(page: Page, bitLink?: string) {
   await page.goto('/')
   await page.getByLabel('שם המשחק').fill(name)
   await page.getByLabel('קוד כניסה').fill(code)
   await page.getByLabel('סיסמת מנהל').fill(secret)
+  if (bitLink) {
+    await page.getByText('קבוצת איסוף ב־bit (אופציונלי)').click()
+    await page.getByLabel('קישור לקבוצת bit').fill(bitLink)
+    await page.getByLabel('שם בעל קופת bit').fill('יעל')
+  }
   await page.getByRole('button', { name: 'פתח משחק חדש' }).click()
   await expect(page.getByRole('heading', { name })).toBeVisible()
   return page.url()
 }
+
+test('admin records bit at entry and confirms an exit receipt before sharing settlement', async ({ page }) => {
+  const bitLink = 'https://www.bitpay.co.il/app/share-info?i=fixture&j=true'
+  await createGame(page, bitLink)
+  await addPlayer(page, 'ברוך')
+  await page.getByRole('button', { name: 'הוסף שחקן', exact: true }).click()
+  const add = page.getByRole('dialog')
+  await add.getByLabel('שם השחקן').fill('אור')
+  await add.getByLabel('אמצעי תשלום').selectOption('BIT')
+  await add.getByRole('button', { name: 'הוסף שחקן', exact: true }).click()
+  await expect(add).toBeHidden()
+
+  const debtor = page.getByRole('article', { name: 'ברוך' })
+  const preview = page.getByRole('dialog', { name: 'הודעה פרטית' })
+  await debtor.getByRole('button', { name: 'הכנת הודעה' }).click()
+  await expect(preview.getByLabel('תצוגה מקדימה')).toHaveValue(new RegExp(bitLink.replace(/[.?]/g, '\\$&')))
+  await preview.getByRole('button', { name: 'סגור' }).click()
+
+  await debtor.getByRole('button', { name: 'יציאה', exact: true }).click()
+  const exit = page.getByRole('dialog', { name: 'יציאה מהמשחק' })
+  await exit.getByLabel('שווי הצ׳יפים בשקלים').fill('0')
+  await expect(exit.getByText('יתרת חוב ביציאה:', { exact: false })).toContainText('50')
+  await exit.getByRole('button', { name: 'אישור', exact: true }).click()
+  const receipt = page.getByRole('dialog', { name: 'קבלת כסף בקבוצת bit' })
+  await expect(receipt.getByRole('link', { name: 'פתח קבוצת bit' })).toHaveAttribute('href', bitLink)
+  await receipt.getByLabel('סך הכסף שהתקבל ב־bit').fill('15.01')
+  await expect(receipt.getByRole('button', { name: 'אשר קבלה ב־bit' })).toBeDisabled()
+  await receipt.getByRole('checkbox').check()
+  await receipt.getByRole('button', { name: 'אשר קבלה ב־bit' }).click()
+  await expect(receipt).toBeHidden()
+
+  await debtor.getByRole('button', { name: 'הכנת הודעה' }).click()
+  await expect(preview.getByLabel('תצוגה מקדימה')).toHaveValue(/אפשר להעביר 34\.99 ₪ לקופת bit של יעל.*או לשלם ישירות לשחקנים/)
+  await preview.getByRole('button', { name: 'סגור' }).click()
+  await page.getByRole('link', { name: 'סיים משחק' }).click()
+  await page.getByLabel('שווי צ׳יפים עבור אור').fill('100')
+  await page.getByRole('button', { name: 'אישור סיום משחק' }).click()
+  await page.getByRole('dialog', { name: 'סיום המשחק' }).getByRole('button', { name: 'סיים משחק', exact: true }).click()
+  await page.getByRole('listitem').filter({ hasText: 'אור' }).getByRole('button', { name: 'תצוגה והעתקת הודעה' }).click()
+  await expect(preview.getByLabel('תצוגה מקדימה')).toHaveValue(/מגיעים לך 15\.01 ₪ מברוך.*לפנות ליעל/)
+  await expect(preview.getByLabel('תצוגה מקדימה')).toHaveValue(/מברוך: 34\.99 ₪/)
+})
 
 async function addPlayer(page: Page, player: string, cash = false, phone?: string) {
   await page.getByRole('button', { name: 'הוסף שחקן' }).click()

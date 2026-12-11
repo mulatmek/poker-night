@@ -38,11 +38,14 @@ export function Dialog({ title, children, close, locked = false }: {
   </dialog>
 }
 
-export function MethodSelect({ value, change }: { value: Method; change: (method: Method) => void }) {
+export const methodLabels = { SETTLE_LATER: 'התחשבנות בסוף המשחק', CASH: 'שולם במזומן', BIT: 'שולם ב־bit (אחרי אימות)' }
+
+export function MethodSelect({ value, change, bit = false }: { value: Method; change: (method: Method) => void; bit?: boolean }) {
   return <label>אמצעי תשלום
     <select value={value} onChange={event => change(event.target.value as Method)}>
-      <option value="SETTLE_LATER">התחשבנות בסוף המשחק</option>
-      <option value="CASH">שולם במזומן</option>
+      <option value="SETTLE_LATER">{methodLabels.SETTLE_LATER}</option>
+      <option value="CASH">{methodLabels.CASH}</option>
+      {bit && <option value="BIT">{methodLabels.BIT}</option>}
     </select>
   </label>
 }

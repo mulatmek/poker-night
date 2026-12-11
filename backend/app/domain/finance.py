@@ -10,10 +10,11 @@ class PlayerFunds:
     cash: int
     deferred: int
     final: int
+    bit: int = 0
 
     @property
     def purchased(self) -> int:
-        return self.cash + self.deferred
+        return self.cash + self.deferred + self.bit
 
     @property
     def profit(self) -> int:
@@ -30,6 +31,7 @@ class Totals:
     cash: int
     deferred: int
     final: int
+    bit: int = 0
 
     @property
     def difference(self) -> int:
@@ -43,6 +45,7 @@ def totals(players: Iterable[PlayerFunds]) -> Totals:
         sum(p.cash for p in players),
         sum(p.deferred for p in players),
         sum(p.final for p in players),
+        sum(p.bit for p in players),
     )
 
 

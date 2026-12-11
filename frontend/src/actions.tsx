@@ -28,9 +28,10 @@ const titles = {
   'delete-game': 'מחק משחק',
 }
 
-export function ActionDialog({ action, game, mutate, close, onImport, onAdded }: {
+export function ActionDialog({ action, game, mutate, close, onImport, onAdded, onExit }: {
   action: Action; game: Game; mutate: Mutate; close: () => void
   onImport: () => void; onAdded: (snapshot: Game, invite: boolean) => void
+  onExit: (player: Player) => void
 }) {
   const [contactName, setContactName] = useState(action.type === 'add-player' ? action.contact?.name ?? '' : '')
   const [phone, setPhone] = useState(action.type === 'add-player' ? action.contact?.phone ?? '' : '')
@@ -44,6 +45,9 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded }:
   const destructive = ['remove-player', 'remove-purchase', 'delete-game'].includes(action.type)
   const isExit = action.type === 'exit' || action.type === 'correct-exit'
   const player = 'player' in action ? action.player : undefined
+  const [chips, setChips] = useState(action.type === 'correct-exit' && player?.final != null ? inputMoney(player.final) : '')
+  const chipValue = agorot(chips)
+  const bitDebt = chipValue === null || !player ? 0 : Math.max(0, player.deferred - chipValue - (player.bit_received ?? 0))
   const nameField = action.type === 'add-player' || action.type === 'rename'
   const buyInLimit = Math.floor(100_000_000_000 / game.buy_in)
   const confirmation = {
@@ -86,7 +90,12 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded }:
         case 'correct-exit': {
           const value = agorot(String(data.get('chips')))
           if (value === null) validation('יש להזין שווי צ׳יפים תקין בשקלים.')
-          await mutate(playerPath + '/exit', action.type === 'exit' ? 'POST' : 'PATCH', game.version, { final_chip_value: value })
+          const snapshot = await mutate(playerPath + '/exit', action.type === 'exit' ? 'POST' : 'PATCH', game.version, { final_chip_value: value })
+          const exited = snapshot?.players.find(entry => entry.id === player?.id)
+          if (snapshot?.bit_group_url && exited && (exited.balance ?? 0) < 0) {
+            onExit(exited)
+            return
+          }
           break
         }
         case 'undo-exit': await mutate(playerPath + '/undo-exit', 'POST', game.version); break
@@ -130,9 +139,10 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded }:
             <div aria-live="polite"><strong><Amount value={units * game.buy_in} /></strong><small>{units} {units === 1 ? 'כניסה' : 'כניסות'}</small></div>
             <button type="button" className="icon-button" onClick={() => setUnits(units + 1)} disabled={units >= buyInLimit} aria-label="הוסף כניסה"><Plus size={20} /></button>
           </div>
-          <MethodSelect value={method} change={setMethod} />
+          <MethodSelect value={method} change={setMethod} bit={Boolean(game.bit_group_url)} />
         </>}
-        {isExit && <label>שווי הצ׳יפים בשקלים<input name="chips" inputMode="decimal" dir="ltr" required defaultValue={action.type === 'correct-exit' && player?.final !== null && player?.final !== undefined ? inputMoney(player.final) : ''} autoFocus /></label>}
+        {isExit && <label>שווי הצ׳יפים בשקלים<input name="chips" inputMode="decimal" dir="ltr" required value={chips} onChange={event => setChips(event.target.value)} autoFocus /></label>}
+        {isExit && game.bit_group_url && bitDebt > 0 && <p className="notice">יתרת חוב ביציאה: <Amount value={bitDebt} />. קישור לקבוצת bit יופיע אחרי אישור היציאה.</p>}
         {action.type === 'extend' && <label>שעות להוספה<input name="hours" type="number" min={1} max={8760} required defaultValue={24} dir="ltr" /></label>}
       </fieldset>
       <ErrorMessage error={error} />

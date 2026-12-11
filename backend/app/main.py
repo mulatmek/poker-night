@@ -52,6 +52,10 @@ async def invalid_input(_request: Request, _error: RequestValidationError):
         "url": "יש להזין קישור הזמנה תקין ל־chat.whatsapp.com.",
     }
     for issue in _error.errors():
+        if issue.get("msg") == "Value error, invalid bit collection":
+            return JSONResponse(
+                {"detail": "יש להזין קישור לקבוצת איסוף ב־bit ואת שם בעל הקופה."}, status_code=422
+            )
         if issue["loc"] and issue["loc"][-1] in hints:
             return JSONResponse({"detail": hints[issue["loc"][-1]]}, status_code=422)
     return JSONResponse({"detail": "חלק מהנתונים חסרים או אינם תקינים."}, status_code=422)

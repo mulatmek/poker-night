@@ -28,7 +28,7 @@ export function MessagePreview({ game, player, initial, mutate, read, close }: {
   game: Game; player?: Player; initial: Kind; mutate: Mutate; read: ReadGame; close: () => void
 }) {
   const [kind, setKind] = useState<Kind>(initial)
-  const [edited, setEdited] = useState<string>()
+  const [edited, setEdited] = useState<{ key: string; text: string }>()
   const [preview, setPreview] = useState<{ key: string; text: string }>()
   const [aggregate, setAggregate] = useState(false)
   const [codeAttempt, setCodeAttempt] = useState('')
@@ -49,7 +49,9 @@ export function MessagePreview({ game, player, initial, mutate, read, close }: {
       ...(game.status === 'COMPLETED' ? ['final'] as const : []), 'custom']
     : ['invitation', 'status', ...(game.status === 'COMPLETED' ? ['group_final'] as const : [])]
   const financial = Boolean(playerId && ['purchases', 'account', 'exit', 'final'].includes(kind))
-  const previewKey = kind + '/' + aggregate
+  const receipts = kind === 'final' || kind === 'exit'
+    ? game.players.filter(entry => entry.bit_received).map(entry => `${entry.id}:${entry.bit_received}`).join(',') : ''
+  const previewKey = `${kind}/${playerId ?? ''}/${aggregate}/${receipts}/${kind === 'exit' ? game.status : ''}`
   const linkedCount = player?.contact_identity_id
     ? game.players.filter(entry => entry.contact_identity_id === player.contact_identity_id).length : 0
 
@@ -80,7 +82,18 @@ export function MessagePreview({ game, player, initial, mutate, read, close }: {
   ].join('\n')
   if (kind === 'group_final') template = summaryText(game) + '\n' + url
   if (financial && preview?.key === previewKey) template = preview.text
-  const text = edited ?? template
+  const entryPurchase = player?.purchases[0]
+  const bitDue = kind === 'invitation' && entryPurchase?.method === 'SETTLE_LATER' ? entryPurchase.amount
+    : kind === 'exit' ? Math.max(0, -(player?.balance ?? 0) - (player?.bit_received ?? 0)) : 0
+  const bitUrl = game.role === 'admin' && bitDue > 0 ? game.bit_group_url : undefined
+  if (template && bitUrl) {
+    const instructions = kind === 'invitation'
+      ? `אם בחרת לשלם בכניסה, אפשר להעביר ${money(bitDue)} לקבוצת bit של ${game.bit_custodian}.`
+      : `אפשר להעביר ${money(bitDue)} לקופת bit של ${game.bit_custodian}, שיטפל בחלוקה, או לשלם ישירות לשחקנים לפי ${game.status === 'COMPLETED' ? 'פירוט ההעברות שלמעלה' : 'הפירוט שיישלח בסיום המשחק'}.`
+    template += `\n\n${instructions}\n${bitUrl}`
+  }
+  const text = edited?.key === previewKey ? edited.text : template
+  const containsBitLink = Boolean(bitUrl && text.includes(bitUrl))
   const validInvitation = kind !== 'invitation' || Boolean(viewerCode && text.includes('קוד כניסה: ' + viewerCode) && text.includes(url))
   const ready = Boolean(text.trim() && validInvitation)
   const currentStatus = player?.communication?.[kind as MessageType]
@@ -142,14 +155,14 @@ export function MessagePreview({ game, player, initial, mutate, read, close }: {
     finally { setBusy(false) }
   }
 
-  function launch() {
+  async function launch() {
     setError('')
-    if (!openWhatsApp(whatsappUrl(text, player?.phone_number))) {
-      setError('פתיחת וואטסאפ נחסמה. אפשר להעתיק את ההודעה ולשלוח ידנית.')
-      return
-    }
-    setNotice('וואטסאפ נפתח')
-    if (player) void mark('OPENED')
+    const copying = containsBitLink ? copy(text).catch(() => false) : undefined
+    const opened = openWhatsApp(whatsappUrl(containsBitLink ? '' : text, player?.phone_number))
+    if (opened && player) void mark('OPENED')
+    if (copying && !(await copying)) setError('אפשר לסמן ולהעתיק את ההודעה מהתצוגה המקדימה.')
+    else if (!opened) setError('פתיחת וואטסאפ נחסמה. אפשר להעתיק את ההודעה ולשלוח ידנית.')
+    else setNotice(copying ? 'ההודעה הועתקה. הדביקו אותה בצ׳אט ושלחו.' : 'וואטסאפ נפתח')
   }
 
   async function clipboard() {
@@ -199,13 +212,13 @@ export function MessagePreview({ game, player, initial, mutate, read, close }: {
     </details>}
     {(kind !== 'invitation' || viewerCode) && !reset && <label>תצוגה מקדימה<textarea rows={8}
       value={text} placeholder={financial ? 'טוען את סיכום המשחק…' : 'כתבו כאן הודעה'} maxLength={8000}
-      onChange={event => setEdited(event.target.value)} /></label>}
+      onChange={event => setEdited({ key: previewKey, text: event.target.value })} /></label>}
     {viewerCode && !validInvitation && <p className="notice">יש לכלול בהזמנה את קוד הכניסה ואת קישור המשחק.</p>}
     {player && <p className="muted small">{currentStatus ? communicationLabels[currentStatus] : 'טרם נשלח'}</p>}
     {!player && <p className="muted small">בחרו את קבוצת הוואטסאפ ושלחו את ההודעה בעצמכם.</p>}
     <div className="dialog-buttons">
       {(!player || player.phone_number) && <button type="button" className="button primary" disabled={!ready || busy || reset}
-        onClick={launch}><MessageCircle size={17} /> פתח בוואטסאפ</button>}
+        onClick={() => void launch()}><MessageCircle size={17} /> {containsBitLink ? 'העתק הודעה ופתח בוואטסאפ' : 'פתח בוואטסאפ'}</button>}
       {!player && typeof navigator.share === 'function' && <button type="button" className="button secondary"
         disabled={!ready || busy || reset} onClick={() => void share()}><Share2 size={17} /> שיתוף</button>}
       <button type="button" className="button secondary" disabled={!ready || busy || reset} onClick={() => void clipboard()}><Copy size={17} /> העתק הודעה</button>

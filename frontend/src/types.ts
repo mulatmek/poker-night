@@ -1,5 +1,5 @@
 export type Role = 'admin' | 'viewer'
-export type Method = 'CASH' | 'SETTLE_LATER'
+export type Method = 'CASH' | 'BIT' | 'SETTLE_LATER'
 export type Status = 'ACTIVE' | 'EXPIRED' | 'COMPLETED'
 export type Session = { game_id: string; token: string; role: Role }
 
@@ -23,6 +23,7 @@ export type Player = {
   purchases: Purchase[]
   purchased: number
   cash: number
+  bit_paid?: number
   deferred: number
   buy_ins: number
   final: number | null
@@ -32,9 +33,10 @@ export type Player = {
   contact_identity_id?: string | null
   updated_at?: string
   communication?: Partial<Record<MessageType, CommunicationStatus>>
+  bit_received?: number
 }
 
-export type Transfer = { source: string | null; recipient: string; amount: number }
+export type Transfer = { source: string | null; recipient: string; amount: number; via_bit?: true }
 
 export type Game = {
   id: string
@@ -49,10 +51,12 @@ export type Game = {
   created_player_id?: string | null
   viewer_code_version?: number
   whatsapp_group_invite_url?: string | null
+  bit_group_url?: string | null
+  bit_custodian?: string | null
   admin_handoff: { recipient_id: string; expires_at: string } | null
   players: Player[]
   draft: Record<string, number>
-  totals: { purchased: number; cash: number; deferred: number; final: number; difference: number }
+  totals: { purchased: number; cash: number; bit?: number; deferred: number; final: number; difference: number }
   balanced: boolean
   missing: string[]
   transfers: Transfer[]

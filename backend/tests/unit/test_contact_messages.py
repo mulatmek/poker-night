@@ -90,7 +90,10 @@ def test_provisional_messages_and_zero_settlement_report_profit():
     assert "רכישות להתחשבנות בסיום: 40 ₪" in purchases
     assert "ההתחשבנות הסופית תתבצע בסיום המשחק." in purchases
     assert "מצב המשחק: פעיל" in financial_message(game, "דני", "account", False)
-    assert "יתרה זמנית להתחשבנות: מאוזנת" in financial_message(game, "דני", "exit", False)
+    exit = financial_message(game, "דני", "exit", False)
+    assert "רכישות: 1 · סך הכול 70.31 ₪" in exit
+    assert "שולם: 30.31 ₪ במזומן" in exit
+    assert "יתרה להתחשבנות: מאוזנת" in exit
 
     game["status"] = "COMPLETED"
     result = financial_message(game, "דני", "final", False)
@@ -130,3 +133,26 @@ def test_transfers_between_linked_entries_are_only_hidden_in_personal_message():
         "אין צורך לבצע או לקבל העברות."
     ]
     assert transfer_lines(transfers, {"1"}, {"1": "אור", "2": "אור (2)"})[-1] == "• לאור (2): 1 ₪"
+
+
+def test_bit_receipt_changes_the_payers_balance_and_the_recipients_instructions():
+    payer = row(PlayerFunds("ברוך", 0, 5000, 0, bit=5000))
+    payer.update(bit_paid=5000, bit_received=1501)
+    winner = row(PlayerFunds("אור", 0, 5000, 15000))
+    game = {
+        "name": "פוקר",
+        "status": "COMPLETED",
+        "players": [payer, winner],
+        "bit_custodian": "יעל",
+        "transfers": [
+            {"source": "ברוך", "recipient": "אור", "amount": 6501, "via_bit": True},
+            {"source": "ברוך", "recipient": "אור", "amount": 3499},
+        ],
+    }
+    payer_message = financial_message(game, "ברוך", "final", False)
+    assert "יתרה סופית: 34.99 ₪ לתשלום" in payer_message
+    assert "רכישות ששולמו לקבוצת bit: 50 ₪" in payer_message
+    assert "שולם לקבוצת bit ואושר: 15.01 ₪" in payer_message
+    winner_message = financial_message(game, "אור", "final", False)
+    assert "65.01 ₪ מברוך" in winner_message and "לפנות ליעל" in winner_message
+    assert "65.01 ₪ מברוך" in financial_message(game, "אור", "exit", False)

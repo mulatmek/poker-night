@@ -11,6 +11,7 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
   const [error, setError] = useState('')
   const [participate, setParticipate] = useState(false)
   const [method, setMethod] = useState<Method>('SETTLE_LATER')
+  const [bitGroupUrl, setBitGroupUrl] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = formData(event)
     if (busy) return
@@ -26,6 +27,8 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
         access_code: code, admin_password: data.get('admin_password'),
         hours: Number(data.get('hours')),
         admin_player: participate ? { name: data.get('admin_player_name'), method } : undefined,
+        bit_group_url: String(data.get('bit_group_url') ?? '').trim() || undefined,
+        bit_custodian: String(data.get('bit_custodian') ?? '').trim() || undefined,
       } })
       remember(response)
       cacheViewerCode(response.game_id, code, 1)
@@ -68,8 +71,18 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
             {participate && <>
               <label>השם שלי במשחק<input name="admin_player_name" required maxLength={100} /></label>
               <p className="muted small">תירשם רכישה ראשונה במחיר הכניסה.</p>
-              <MethodSelect value={method} change={setMethod} />
+              <MethodSelect value={method} change={setMethod} bit={Boolean(bitGroupUrl.trim())} />
             </>}
+            <details className="purchase-log">
+              <summary>קבוצת איסוף ב־bit (אופציונלי)</summary>
+              <label>קישור לקבוצת bit<input type="url" name="bit_group_url" dir="ltr" maxLength={500} autoComplete="off"
+                value={bitGroupUrl} onChange={event => {
+                  setBitGroupUrl(event.target.value)
+                  if (!event.target.value.trim() && method === 'BIT') setMethod('SETTLE_LATER')
+                }} /></label>
+              <label>שם בעל קופת bit<input name="bit_custodian" maxLength={100} /></label>
+              <p className="muted small">הגדירו בקבוצה סכום פתוח והדביקו את קישור השיתוף שלה.</p>
+            </details>
           </fieldset>
           <ErrorMessage error={error} />
           <button className="button primary wide" disabled={busy}>

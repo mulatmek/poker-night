@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import now
 from app.domain.finance import PlayerFunds, totals
-from app.domain.settlement import settle
+from app.domain.settlement import route_bit, settle
 from app.models import AdminHandoff, CommunicationEvent, Game, Player, Purchase
 
 MISSING = "המשחק או הרשומה אינם זמינים."
@@ -81,6 +81,7 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         entries = player_purchases[player.id]
         cash = sum(p["amount"] for p in entries if p["method"] == "CASH")
         deferred = sum(p["amount"] for p in entries if p["method"] == "SETTLE_LATER")
+        bit_paid = sum(p["amount"] for p in entries if p["method"] == "BIT")
         final = (
             player.final_chip_value
             if player.final_chip_value is not None
@@ -90,13 +91,14 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         )
         if final is None:
             missing.append(player.id)
-        funds = PlayerFunds(player.id, cash, deferred, final or 0)
+        funds = PlayerFunds(player.id, cash, deferred, final or 0, bit=bit_paid)
         money.append(funds)
         row = {
             **player_data(player),
             "purchases": entries,
             "purchased": funds.purchased,
             "cash": cash,
+            "bit_paid": bit_paid,
             "deferred": deferred,
             "buy_ins": funds.purchased // game.buy_in,
             "final": final,
@@ -109,6 +111,7 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
                 contact_identity_id=player.contact_identity_id,
                 updated_at=player.updated_at.isoformat(),
                 communication=messages.get(player.id, {}),
+                bit_received=player.bit_received,
             )
         rows.append(row)
     summary = totals(money)
@@ -133,7 +136,10 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         "totals": {**asdict(summary), "difference": summary.difference},
         "balanced": balanced,
         "missing": missing,
-        "transfers": [asdict(transfer) for transfer in settle(money)]
+        "transfers": route_bit(
+            settle(money),
+            {player.id: player.bit_received for player in players if player.bit_received},
+        )
         if balanced and (role == "admin" or game.completed_at)
         else [],
     }
@@ -141,5 +147,7 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         snapshot.update(
             whatsapp_group_invite_url=game.whatsapp_group_invite_url,
             viewer_code_version=game.viewer_code_version,
+            bit_group_url=game.bit_group_url,
+            bit_custodian=game.bit_custodian,
         )
     return snapshot
