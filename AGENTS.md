@@ -7,6 +7,7 @@
 - Model all money as integer agorot. Keep settlement logic pure, deterministic, and covered by examples and conservation tests. Reject completion on any discrepancy.
 - Authorize every operation and isolate all data by game, including child records, sessions and real-time updates.
 - Keep credentials out of logs, URLs and API responses. Hash access codes and administrator passwords with Argon2id.
+- The approved exception for admin handoff links is a single-use secret in the URL fragment. Clear the fragment after reading it and keep the secret out of HTTP URLs, WhatsApp prefilled links, and browser storage.
 - Keep player contacts, linked identities, group links, and communication history game-scoped and administrator-only. Use WhatsApp navigation only after an explicit user action.
 - Serialize game writes, enforce optimistic versions and make purchase creation idempotent. Never silently replace another administrator's changes.
 - Make schema changes with Alembic. Keep Docker, CI and the free-tier deployment guide aligned with the app.

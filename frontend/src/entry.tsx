@@ -81,10 +81,11 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
   </>
 }
 
-export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
-  gameId: string; joined: (session: Session) => void; initialRole?: Role; onBack?: () => void
+export function Join({ gameId, joined, initialRole = 'viewer', onBack, handoffCode }: {
+  gameId: string; joined: (session: Session) => void; initialRole?: Role; onBack?: () => void; handoffCode?: string
 }) {
-  const [role, setRole] = useState<Role | 'handoff'>(initialRole)
+  const [selectedRole, setRole] = useState<Role | 'handoff'>(initialRole)
+  const role = handoffCode ? 'handoff' : selectedRole
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -92,7 +93,7 @@ export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
     setBusy(true)
     setError('')
     try {
-      const secret = String(data.get('secret'))
+      const secret = handoffCode ?? String(data.get('secret'))
       const path = role === 'handoff' ? '/admin-handoff/claim' : '/auth/' + role
       const body = role === 'handoff' ? { code: secret.trim(), admin_password: data.get('new_pin') } : { secret }
       const response = await api<Session>('/games/' + gameId + path, {
@@ -107,19 +108,20 @@ export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
     }
   }
   return <div className="shell narrow join-wrap">
-    {onBack && <button className="button quiet" onClick={onBack}>חזרה למשחק</button>}
+    {onBack && <button className="button quiet" disabled={busy} onClick={onBack}>חזרה למשחק</button>}
     <section className="panel entry-panel">
       <div className="section-icon">{role === 'admin' ? <ShieldCheck size={22} /> : <KeyRound size={22} />}</div>
       <h1>{role === 'handoff' ? 'קבלת ניהול' : role === 'admin' ? 'התחבר כמנהל' : 'התחבר למשחק'}</h1>
-      <div className="role-switch" aria-label="סוג התחברות">
+      {handoffCode ? <p className="muted">בחרו סיסמת מנהל חדשה. תוכלו להשתמש בה כדי להתחבר שוב למשחק.</p>
+        : <div className="role-switch" aria-label="סוג התחברות">
         <button type="button" disabled={busy} aria-pressed={role === 'viewer'} onClick={() => { setRole('viewer'); setError('') }}>משתתף</button>
         <button type="button" disabled={busy} aria-pressed={role === 'admin'} onClick={() => { setRole('admin'); setError('') }}>מנהל</button>
         <button type="button" disabled={busy} aria-pressed={role === 'handoff'} onClick={() => { setRole('handoff'); setError('') }}>קבלת ניהול</button>
-      </div>
+      </div>}
       <form onSubmit={submit}>
-        <label>{role === 'handoff' ? 'קוד העברת ניהול' : role === 'admin' ? 'סיסמת מנהל' : 'קוד כניסה'}
+        {!handoffCode && <label>{role === 'handoff' ? 'קוד העברת ניהול' : role === 'admin' ? 'סיסמת מנהל' : 'קוד כניסה'}
           <input key={role} name="secret" type={role === 'admin' ? 'password' : 'text'} required maxLength={128} disabled={busy} autoComplete={role === 'admin' ? 'current-password' : 'off'} dir={role === 'handoff' ? 'ltr' : undefined} />
-        </label>
+        </label>}
         {role === 'handoff' && <label>סיסמת מנהל חדשה
           <input name="new_pin" type="password" inputMode="numeric" placeholder="4 ספרות" pattern="[0-9]{4}" maxLength={4} required disabled={busy} autoComplete="new-password" />
         </label>}

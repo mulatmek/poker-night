@@ -2,7 +2,7 @@ import { money } from './format.ts'
 
 export function whatsappUrl(text: string, phone?: string | null): string {
   if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) throw new Error('Invalid E.164 phone number')
-  return 'https://wa.me/' + (phone ? phone.slice(1) : '') + '?text=' + encodeURIComponent(text)
+  return 'https://wa.me/' + (phone ? phone.slice(1) : '') + (text ? '?text=' + encodeURIComponent(text) : '')
 }
 
 export function invitationMessage(game: {

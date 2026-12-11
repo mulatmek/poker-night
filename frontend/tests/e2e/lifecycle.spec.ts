@@ -14,10 +14,11 @@ async function createGame(page: Page) {
   return page.url()
 }
 
-async function addPlayer(page: Page, player: string, cash = false) {
+async function addPlayer(page: Page, player: string, cash = false, phone?: string) {
   await page.getByRole('button', { name: 'הוסף שחקן' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('שם השחקן').fill(player)
+  if (phone) await dialog.getByLabel('מספר טלפון (אופציונלי)').fill(phone)
   if (cash) await dialog.getByLabel('אמצעי תשלום').selectOption('CASH')
   await dialog.getByRole('button', { name: 'הוסף שחקן', exact: true }).click()
   await expect(dialog).toBeHidden()
@@ -131,6 +132,12 @@ test('viewer falls back to polling when the WebSocket is unavailable', async ({ 
 })
 
 test('a seated administrator hands off control before their exit is recorded', async ({ page, browser }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.addInitScript(() => {
+    window.open = () => ({
+      location: { replace(url: string) { sessionStorage.setItem('mockHandoffChat', url) } },
+    } as unknown as Window)
+  })
   await page.goto('/')
   await page.getByLabel('שם המשחק').fill(name)
   await page.getByLabel('קוד כניסה').fill(code)
@@ -147,14 +154,19 @@ test('a seated administrator hands off control before their exit is recorded', a
   await expect(dialog.getByText('כדי להעביר את הניהול, צריך לפחות עוד שחקן פעיל אחד.')).toBeVisible()
   await dialog.getByRole('button', { name: 'סגור' }).click()
 
-  await addPlayer(page, 'מאיה')
+  await addPlayer(page, 'מאיה', false, '050-1234567')
   await manager.getByRole('button', { name: 'יציאה', exact: true }).click()
   await dialog.getByLabel('מי יקבל את הניהול?').selectOption({ label: 'מאיה' })
   await dialog.getByLabel('שווי הצ׳יפים של המנהל בשקלים').fill('25')
-  await dialog.getByRole('button', { name: 'יצירת קוד העברה' }).click()
-  const invitation = dialog.getByLabel('קוד חד־פעמי להעברה')
-  await expect(invitation).toHaveValue(/^[a-f0-9-]{36}$/)
-  const handoffCode = await invitation.inputValue()
+  await dialog.getByRole('button', { name: 'יצירת קישור להעברה' }).click()
+  expect(await page.evaluate(() => sessionStorage.getItem('mockHandoffChat'))).toBeNull()
+  await dialog.getByRole('button', { name: 'העתק הודעה ופתח בוואטסאפ' }).click()
+  await expect(dialog.getByRole('status')).toContainText('הדביקו')
+  expect(await page.evaluate(() => sessionStorage.getItem('mockHandoffChat'))).toBe('https://wa.me/972501234567')
+  const message = await page.evaluate(() => navigator.clipboard.readText())
+  const transferLink = message.match(/https?:\/\/[^\s]+#handoff=[a-f0-9-]{36}/)?.[0]
+  expect(transferLink).toBeTruthy()
+  expect(new URL(transferLink!).pathname).toBe(new URL(page.url()).pathname)
   await dialog.getByRole('button', { name: 'סגור' }).click()
   await expect(manager.getByText('מנהל המשחק')).toBeVisible()
   await expect(manager.getByText(/יצא /)).toHaveCount(0)
@@ -163,8 +175,13 @@ test('a seated administrator hands off control before their exit is recorded', a
   try {
     const successor = await context.newPage()
     await successor.goto(page.url())
-    await successor.getByRole('button', { name: 'קבלת ניהול', exact: true }).click()
-    await successor.getByLabel('קוד העברת ניהול').fill(handoffCode)
+    await successor.getByLabel('קוד כניסה').fill(code)
+    await successor.getByRole('button', { name: 'התחבר למשחק' }).click()
+    await expect(successor.getByRole('heading', { name })).toBeVisible()
+    await successor.goto(transferLink!)
+    await expect(successor.getByRole('heading', { name: 'קבלת ניהול' })).toBeVisible()
+    await expect(successor).toHaveURL(page.url())
+    await expect(successor.getByLabel('קוד העברת ניהול')).toHaveCount(0)
     await successor.getByLabel('סיסמת מנהל חדשה').fill('0937')
     await successor.getByRole('button', { name: 'אישור קבלת ניהול' }).click()
     await expect(successor.getByText('מצב מנהל')).toBeVisible()
@@ -172,6 +189,13 @@ test('a seated administrator hands off control before their exit is recorded', a
     await expect(manager.getByText(/יצא /)).toBeVisible()
     await expect(page.getByText('מצב מנהל')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'הוסף שחקן' })).toHaveCount(0)
+
+    await successor.evaluate(() => localStorage.removeItem('session:' + location.pathname.split('/').at(-1)))
+    await successor.reload()
+    await successor.getByRole('button', { name: 'מנהל', exact: true }).click()
+    await successor.getByLabel('סיסמת מנהל', { exact: true }).fill('0937')
+    await successor.getByRole('button', { name: 'התחבר כמנהל' }).click()
+    await expect(successor.getByText('מצב מנהל')).toBeVisible()
 
     await successor.getByRole('button', { name: 'מחק משחק' }).click()
     await successor.getByRole('dialog').getByRole('button', { name: 'מחק משחק' }).click()
