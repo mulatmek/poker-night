@@ -4,8 +4,9 @@ import { api, message, remember } from './api'
 import { agorot } from './format'
 import { Brand, Busy, ErrorMessage, formData, MethodSelect, validation } from './ui'
 import type { Method, Role, Session } from './types'
+import { cacheViewerCode } from './viewerCode'
 
-export function Home() {
+export function Home({ navigate }: { navigate: (path: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [participate, setParticipate] = useState(false)
@@ -26,8 +27,9 @@ export function Home() {
         hours: Number(data.get('hours')),
         admin_player: participate ? { name: data.get('admin_player_name'), method } : undefined,
       } })
-      remember(response, code)
-      window.location.assign('/game/' + response.game_id)
+      remember(response)
+      cacheViewerCode(response.game_id, code, 1)
+      navigate('/game/' + response.game_id)
     } catch (cause) {
       setError(message(cause))
       setBusy(false)
@@ -96,7 +98,7 @@ export function Join({ gameId, joined, initialRole = 'viewer', onBack }: {
       const response = await api<Session>('/games/' + gameId + path, {
         method: 'POST', body,
       })
-      remember(response, role === 'viewer' ? secret.trim() : undefined)
+      remember(response)
       joined(response)
     } catch (cause) {
       setError(message(cause))

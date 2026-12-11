@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, gameSocket, message } from './api'
 import type { Game } from './types'
 
+export type ReadGame = <T>(path: string, body: unknown, signal?: AbortSignal) => Promise<T>
+
 export type Mutate = (path: string, method: string, version: number, body?: unknown, key?: string) => Promise<Game | undefined>
 
 export function useGame(id: string, token: string, onUnauthorized: () => void) {
@@ -130,5 +132,14 @@ export function useGame(id: string, token: string, onUnauthorized: () => void) {
     }
   }, [accept, path, reload, token])
 
-  return { game, loading, connected, deleted, error, mutate, reload }
+  const read: ReadGame = useCallback(async (suffix, body, signal) => {
+    try {
+      return await api(path + suffix, { method: 'POST', token, body, signal })
+    } catch (cause) {
+      if (cause instanceof ApiError && [403, 404, 409].includes(cause.status)) void reload()
+      throw cause
+    }
+  }, [path, reload, token])
+
+  return { game, loading, connected, deleted, error, mutate, reload, read }
 }

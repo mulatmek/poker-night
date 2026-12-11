@@ -9,7 +9,9 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     String,
+    Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,6 +45,8 @@ class Game(Base):
     version: Mapped[int] = mapped_column(BigInteger, default=1)
     draft: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
     admin_player_id: Mapped[str | None] = mapped_column(String(24))
+    whatsapp_group_invite_url: Mapped[str | None] = mapped_column(Text)
+    viewer_code_version: Mapped[int] = mapped_column(BigInteger, default=1, server_default="1")
 
     @property
     def status(self) -> str:
@@ -67,6 +71,11 @@ class Player(Base):
     joined_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     exited_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     final_chip_value: Mapped[int | None] = mapped_column(BigInteger)
+    phone_number: Mapped[str | None] = mapped_column(String(16))
+    contact_identity_id: Mapped[str | None] = mapped_column(String(24))
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=now, server_default=func.now(), onupdate=now
+    )
 
 
 class Purchase(Base):
@@ -123,6 +132,26 @@ class RequestRecord(Base):
     game_id: Mapped[str] = mapped_column(ForeignKey(Game.id, ondelete="CASCADE"), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     fingerprint: Mapped[str] = mapped_column(String(64))
+    result_entity_id: Mapped[str | None] = mapped_column(String(24))
+
+
+class CommunicationEvent(Base):
+    __tablename__ = "communication_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["game_id", "player_id"], ["players.game_id", "players.id"], ondelete="CASCADE"
+        ),
+        CheckConstraint("status IN ('OPENED', 'SENT')"),
+        CheckConstraint(
+            "message_type IN ('invitation', 'purchases', 'account', 'exit', 'final', 'custom')"
+        ),
+    )
+
+    game_id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    player_id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    message_type: Mapped[str] = mapped_column(String(12), primary_key=True)
+    status: Mapped[str] = mapped_column(String(6))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
 
 
 class AuditLog(Base):

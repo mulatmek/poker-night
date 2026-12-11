@@ -12,7 +12,10 @@ export default defineConfig({
     trace: 'retain-on-failure',
     channel: process.env.PLAYWRIGHT_CHANNEL,
   },
-  projects: [{ name: 'mobile-chromium', use: { ...devices['Pixel 7'] } }],
+  projects: [
+    { name: 'android-chromium', use: { ...devices['Pixel 7'] } },
+    { name: 'iphone-viewport', use: { ...devices['iPhone 13'], browserName: 'chromium' } },
+  ],
   webServer: deployedUrl ? undefined : [
     {
       command: '.venv/bin/python -m alembic upgrade head && .venv/bin/python -m uvicorn app.main:app --port 8000 --ws-max-size 1024',

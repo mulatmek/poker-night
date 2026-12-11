@@ -47,6 +47,13 @@ async def security_headers(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def invalid_input(_request: Request, _error: RequestValidationError):
+    hints = {
+        "phone_number": "יש להזין מספר טלפון תקין, כולל קידומת למדינה בעת הצורך.",
+        "url": "יש להזין קישור הזמנה תקין ל־chat.whatsapp.com.",
+    }
+    for issue in _error.errors():
+        if issue["loc"] and issue["loc"][-1] in hints:
+            return JSONResponse({"detail": hints[issue["loc"][-1]]}, status_code=422)
     return JSONResponse({"detail": "חלק מהנתונים חסרים או אינם תקינים."}, status_code=422)
 
 

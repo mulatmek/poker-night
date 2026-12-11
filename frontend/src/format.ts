@@ -50,7 +50,3 @@ export async function copy(text: string) {
   input.select()
   try { return document.execCommand('copy') } finally { input.remove() }
 }
-
-export function whatsapp(text: string) {
-  return 'https://wa.me/?text=' + encodeURIComponent(text)
-}

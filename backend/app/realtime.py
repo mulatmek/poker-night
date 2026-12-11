@@ -66,6 +66,9 @@ async def stream(ws: WebSocket, game_id: str, origins: list[str]) -> None:
                 if message["event"] == "game_deleted":
                     await ws.close(4404)
                     return
+                if message["event"] == "viewer_code_reset":
+                    await ws.close(1012)
+                    return
                 update = asyncio.create_task(queue.get())
         finally:
             receive.cancel()

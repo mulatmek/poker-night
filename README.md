@@ -4,6 +4,10 @@ A private, Hebrew RTL dashboard for tracking buy-ins, cash, player exits, and fi
 
 A creator can play in the game or just administer it. A seated administrator who chooses to exit must hand management to another active player. The recipient accepts a private one-time code and sets a new PIN. The former administrator’s chip value is recorded for final settlement when the handoff succeeds.
 
+## Contacts and WhatsApp
+
+An administrator can add an optional phone number, import selected contacts, and prepare editable WhatsApp messages. Each imported player and initial buy-in needs separate confirmation. Invitations include the viewer code after verification. Final personal messages use the game's settlement, including the cash pool. See the [communication guide](docs/contacts.md).
+
 ## Start locally
 
 With Docker and Docker Compose installed, start the app with the following command.
@@ -49,6 +53,7 @@ Run the browser tests with ports 5173 and 8000 available. Playwright starts both
 cd frontend
 npm run lint
 npm run typecheck
+npm run test:unit
 npm run build
 npx playwright install chromium
 DATABASE_URL='postgresql://poker:poker@127.0.0.1:5432/poker_test' npm run test:e2e

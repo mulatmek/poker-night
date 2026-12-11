@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db import now
 from app.domain.finance import PlayerFunds, totals
 from app.domain.settlement import settle
-from app.models import AdminHandoff, Game, Player, Purchase
+from app.models import AdminHandoff, CommunicationEvent, Game, Player, Purchase
 
 MISSING = "המשחק או הרשומה אינם זמינים."
 
@@ -65,6 +65,14 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
     for purchase in purchases:
         player_purchases[purchase.player_id].append(purchase_data(purchase))
 
+    admin = role == "admin"
+    messages: dict[str, dict[str, str]] = {}
+    if admin:
+        for event in db.scalars(
+            select(CommunicationEvent).where(CommunicationEvent.game_id == game.id)
+        ):
+            messages.setdefault(event.player_id, {})[event.message_type] = event.status
+
     rows = []
     money = []
     draft = game.draft if role == "admin" and not game.completed_at else {}
@@ -84,23 +92,29 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
             missing.append(player.id)
         funds = PlayerFunds(player.id, cash, deferred, final or 0)
         money.append(funds)
-        rows.append(
-            {
-                **player_data(player),
-                "purchases": entries,
-                "purchased": funds.purchased,
-                "cash": cash,
-                "deferred": deferred,
-                "buy_ins": funds.purchased // game.buy_in,
-                "final": final,
-                "profit": funds.profit if final is not None else None,
-                "balance": funds.balance if final is not None else None,
-            }
-        )
+        row = {
+            **player_data(player),
+            "purchases": entries,
+            "purchased": funds.purchased,
+            "cash": cash,
+            "deferred": deferred,
+            "buy_ins": funds.purchased // game.buy_in,
+            "final": final,
+            "profit": funds.profit if final is not None else None,
+            "balance": funds.balance if final is not None else None,
+        }
+        if admin:
+            row.update(
+                phone_number=player.phone_number,
+                contact_identity_id=player.contact_identity_id,
+                updated_at=player.updated_at.isoformat(),
+                communication=messages.get(player.id, {}),
+            )
+        rows.append(row)
     summary = totals(money)
     balanced = not missing and summary.difference == 0
     handoff = db.get(AdminHandoff, game.id) if role == "admin" and game.status == "ACTIVE" else None
-    return {
+    snapshot = {
         "id": game.id,
         "name": game.name,
         "role": role,
@@ -123,3 +137,9 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
         if balanced and (role == "admin" or game.completed_at)
         else [],
     }
+    if admin:
+        snapshot.update(
+            whatsapp_group_invite_url=game.whatsapp_group_invite_url,
+            viewer_code_version=game.viewer_code_version,
+        )
+    return snapshot

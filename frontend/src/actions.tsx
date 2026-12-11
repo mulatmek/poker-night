@@ -1,13 +1,16 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { message } from './api'
+import { DuplicatePhone, PhoneField } from './contactDialogs'
+import { contactPicker, type Contact } from './contacts'
 import { agorot, inputMoney } from './format'
 import type { Game, Method, Player, Purchase } from './types'
 import type { Mutate } from './useGame'
 import { Amount, Busy, Dialog, ErrorMessage, formData, MethodSelect, validation } from './ui'
 
 export type Action =
-  | { type: 'add-player' | 'extend' | 'delete-game' }
+  | { type: 'add-player'; contact?: Contact }
+  | { type: 'extend' | 'delete-game' }
   | { type: 'add-purchase' | 'rename' | 'remove-player' | 'exit' | 'correct-exit' | 'undo-exit'; player: Player }
   | { type: 'edit-purchase' | 'remove-purchase'; purchase: Purchase }
 
@@ -25,9 +28,12 @@ const titles = {
   'delete-game': 'מחק משחק',
 }
 
-export function ActionDialog({ action, game, mutate, close }: {
+export function ActionDialog({ action, game, mutate, close, onImport, onAdded }: {
   action: Action; game: Game; mutate: Mutate; close: () => void
+  onImport: () => void; onAdded: (snapshot: Game, invite: boolean) => void
 }) {
+  const [contactName, setContactName] = useState(action.type === 'add-player' ? action.contact?.name ?? '' : '')
+  const [phone, setPhone] = useState(action.type === 'add-player' ? action.contact?.phone ?? '' : '')
   const [method, setMethod] = useState<Method>('purchase' in action ? action.purchase.method : 'SETTLE_LATER')
   const [units, setUnits] = useState(action.type === 'edit-purchase' ? action.purchase.amount / game.buy_in : 1)
   const [pending, setPending] = useState(false)
@@ -49,6 +55,7 @@ export function ActionDialog({ action, game, mutate, close }: {
   } as Record<string, string>
 
   async function submit(event: FormEvent<HTMLFormElement>) {
+    const invite = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'invite'
     const data = formData(event)
     if (running.current) return
     running.current = true
@@ -62,10 +69,14 @@ export function ActionDialog({ action, game, mutate, close }: {
         const signature = JSON.stringify(body)
         const key = keys.current.get(signature) ?? crypto.randomUUID()
         keys.current.set(signature, key)
-        await mutate(path, 'POST', game.version, body, key)
+        return await mutate(path, 'POST', game.version, body, key)
       }
       switch (action.type) {
-        case 'add-player': await create('/players', { ...purchase, name: displayName }); break
+        case 'add-player': {
+          const snapshot = await create('/players', { ...purchase, name: displayName, phone_number: phone || null })
+          if (snapshot) onAdded(snapshot, invite)
+          return
+        }
         case 'add-purchase': await create(playerPath + '/purchases', purchase); break
         case 'edit-purchase': await mutate('/purchases/' + action.purchase.id, 'PATCH', game.version, purchase); break
         case 'remove-purchase': await mutate('/purchases/' + action.purchase.id, 'DELETE', game.version); break
@@ -95,8 +106,25 @@ export function ActionDialog({ action, game, mutate, close }: {
     {confirmation[action.type] && <p className="muted">{confirmation[action.type]}</p>}
     <form onSubmit={submit}>
       <fieldset disabled={pending}>
-        {nameField && <label>שם השחקן<input name="name" required maxLength={100} defaultValue={player?.name} autoFocus /></label>}
+        {action.type === 'add-player' ? <>
+          <label>שם השחקן<input name="name" required maxLength={100} value={contactName} onChange={event => setContactName(event.target.value)} autoFocus /></label>
+          <PhoneField phone={phone} change={setPhone} />
+          <DuplicatePhone phone={phone} players={game.players} />
+          {game.players.some(entry => entry.phone_number) && <label>השתמש בפרטי קשר מרשומה קיימת
+            <select value="" onChange={event => {
+              const contact = game.players.find(entry => entry.id === event.target.value)
+              if (contact) { setContactName(contact.name); setPhone(contact.phone_number ?? '') }
+            }}>
+              <option value="">בחירת רשומה</option>
+              {game.players.filter(entry => entry.phone_number).map(entry => <option key={entry.id} value={entry.id}>{entry.display_name}</option>)}
+            </select>
+          </label>}
+          <button type="button" className="button quiet" onClick={onImport}>
+            {contactPicker(navigator, window.isSecureContext) ? 'בחירה מאנשי הקשר / ייבוא' : 'ייבוא אנשי קשר'}
+          </button>
+        </> : nameField && <label>שם השחקן<input name="name" required maxLength={100} defaultValue={player?.name} autoFocus /></label>}
         {purchaseForm && <>
+          {action.type === 'add-player' && <p className="muted small">סכום כניסה</p>}
           <div className="stepper">
             <button type="button" className="icon-button" onClick={() => setUnits(units - 1)} disabled={units <= 1} aria-label="הפחת כניסה"><Minus size={20} /></button>
             <div aria-live="polite"><strong><Amount value={units * game.buy_in} /></strong><small>{units} {units === 1 ? 'כניסה' : 'כניסות'}</small></div>
@@ -109,7 +137,8 @@ export function ActionDialog({ action, game, mutate, close }: {
       </fieldset>
       <ErrorMessage error={error} />
       <div className="dialog-buttons">
-        <button className={'button ' + (destructive ? 'critical' : 'primary')} disabled={pending}>{pending ? <Busy>שומרים…</Busy> : destructive ? titles[action.type] : 'אישור'}</button>
+        <button className={'button ' + (destructive ? 'critical' : 'primary')} disabled={pending}>{pending ? <Busy>שומרים…</Busy> : destructive || action.type === 'add-player' ? titles[action.type] : 'אישור'}</button>
+        {action.type === 'add-player' && <button type="submit" value="invite" className="button secondary" disabled={pending}>הוסף שחקן ושלח הזמנה</button>}
         <button type="button" className="button secondary" onClick={close} disabled={pending}>ביטול</button>
       </div>
     </form>

@@ -6,14 +6,26 @@ from typing import Annotated, Any
 from anyio.from_thread import run
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.db import db_session, now
 from app.domain.finance import valid_purchase
-from app.models import AdminHandoff, AuditLog, Game, GameSession, Player, Purchase, RequestRecord
+from app.domain.messages import financial_message
+from app.models import (
+    AdminHandoff,
+    AuditLog,
+    CommunicationEvent,
+    Game,
+    GameSession,
+    Player,
+    Purchase,
+    RequestRecord,
+    new_id,
+)
 from app.realtime import publish
 
+from .contact_schemas import CommunicationInput, ContactInput, GroupInput, MessageInput
 from .schemas import (
     Chips,
     ClaimHandoff,
@@ -24,6 +36,7 @@ from .schemas import (
     PlayerInput,
     PurchaseInput,
     Rename,
+    ResetViewerCode,
     Role,
     StartHandoff,
 )
@@ -50,6 +63,7 @@ def authorized(
     bearer: HTTPAuthorizationCredentials | None,
     *,
     write: bool = False,
+    admin: bool = False,
 ) -> tuple[Game, str]:
     if len(game_id) != 24:
         raise HTTPException(404, MISSING)
@@ -58,7 +72,7 @@ def authorized(
     session = lookup_session(db, game_id, bearer.credentials) if bearer else None
     if session is None:
         raise HTTPException(401, INVALID)
-    if write and session.role != "admin":
+    if (admin or write) and session.role != "admin":
         raise HTTPException(403, "פעולה זו זמינה למנהלים בלבד.")
     return game, session.role
 
@@ -77,15 +91,16 @@ def mutation(
         raise HTTPException(409, "המשחק סגור לשינויים.")
 
 
-def request_record(db: Session, game: Game, key: str, payload: str) -> bool:
+def request_record(db: Session, game: Game, key: str, payload: str) -> tuple[RequestRecord, bool]:
     fingerprint = digest(payload)
     record = db.get(RequestRecord, (game.id, key))
     if record:
         if record.fingerprint != fingerprint:
             raise HTTPException(409, "מזהה הבקשה כבר שימש לפעולה אחרת.")
-        return True
-    db.add(RequestRecord(game_id=game.id, key=key, fingerprint=fingerprint))
-    return False
+        return record, True
+    record = RequestRecord(game_id=game.id, key=key, fingerprint=fingerprint)
+    db.add(record)
+    return record, False
 
 
 def audit(
@@ -165,7 +180,12 @@ def without_draft_player(game: Game, player_id: str) -> None:
 
 def create_player(db: Session, game: Game, data: PlayerInput) -> Player:
     check_purchase(game, data.amount)
-    player = Player(game_id=game.id, name=data.name, display_name=display_name(db, game, data.name))
+    player = Player(
+        game_id=game.id,
+        name=data.name,
+        display_name=display_name(db, game, data.name),
+        phone_number=data.phone_number,
+    )
     db.add(player)
     db.flush()
     purchase = Purchase(
@@ -240,7 +260,8 @@ def authenticate(
     if not verify_secret(stored, secret):
         raise HTTPException(401, INVALID)
     game = game_row(db, game_id)
-    if role == "admin" and game.password_hash != stored:
+    current_hash = game.password_hash if role == "admin" else game.code_hash
+    if current_hash != stored:
         raise HTTPException(401, INVALID)
     response = new_session(db, game, role)
     db.commit()
@@ -361,11 +382,19 @@ def delete_game(game_id: str, db: DB, bearer: Bearer, version: Version):
 @router.post("/games/{game_id}/players", status_code=201)
 def add_player(game_id: str, data: PlayerInput, db: DB, bearer: Bearer, version: Version, key: Key):
     game, _ = authorized(db, game_id, bearer, write=True)
-    if request_record(db, game, key, f"player:{data.model_dump_json()}"):
-        return game_state(db, game, "admin")
-    mutation(game, version)
-    create_player(db, game, data)
-    return changed(db, game, "player_added")
+    # Omit a missing phone to keep replays from before the migration valid.
+    record, replay = request_record(
+        db, game, key, f"player:{data.model_dump_json(exclude_none=True)}"
+    )
+    if replay:
+        snapshot = game_state(db, game, "admin")
+    else:
+        mutation(game, version)
+        player = create_player(db, game, data)
+        record.result_entity_id = player.id
+        snapshot = changed(db, game, "player_added")
+    snapshot["created_player_id"] = record.result_entity_id
+    return snapshot
 
 
 @router.patch("/games/{game_id}/players/{player_id}")
@@ -413,7 +442,8 @@ def add_purchase(
     key: Key,
 ):
     game, _ = authorized(db, game_id, bearer, write=True)
-    if request_record(db, game, key, f"purchase:{player_id}:{data.model_dump_json()}"):
+    _, replay = request_record(db, game, key, f"purchase:{player_id}:{data.model_dump_json()}")
+    if replay:
         return game_state(db, game, "admin")
     mutation(game, version)
     player = get_player(db, game, player_id)
@@ -542,3 +572,113 @@ def complete(game_id: str, db: DB, bearer: Bearer, version: Version):
         db.delete(handoff)
     audit(db, game, "game_completed", "game", game.id, after=snapshot["totals"])
     return changed(db, game, "game_completed")
+
+
+@router.patch("/games/{game_id}/players/{player_id}/contact")
+def update_contact(
+    game_id: str,
+    player_id: str,
+    data: ContactInput,
+    db: DB,
+    bearer: Bearer,
+    version: Version,
+):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version, completed=True)
+    player = get_player(db, game, player_id)
+    if "phone_number" in data.model_fields_set:
+        player.phone_number = data.phone_number
+    if "link_to_player_id" in data.model_fields_set:
+        if data.link_to_player_id == player_id:
+            raise HTTPException(422, "יש לבחור רשומת שחקן אחרת.")
+        if data.link_to_player_id:
+            if not data.confirm_identity:
+                raise HTTPException(422, "יש לאשר ששתי הרשומות שייכות לאותו אדם.")
+            other = get_player(db, game, data.link_to_player_id)
+            if other.contact_identity_id is None:
+                other.contact_identity_id = new_id()
+            player.contact_identity_id = other.contact_identity_id
+        else:
+            player.contact_identity_id = None
+    audit(db, game, "contact_updated", "player", player.id)
+    return changed(db, game, "game_updated")
+
+
+@router.patch("/games/{game_id}/whatsapp-group")
+def update_group(game_id: str, data: GroupInput, db: DB, bearer: Bearer, version: Version):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version)
+    game.whatsapp_group_invite_url = data.url
+    audit(db, game, "whatsapp_group_updated", "game", game.id)
+    return changed(db, game, "game_updated")
+
+
+@router.post("/games/{game_id}/viewer-code/verify")
+def verify_viewer_code(game_id: str, data: Credentials, db: DB, bearer: Bearer, request: Request):
+    game, _ = authorized(db, game_id, bearer, admin=True)
+    stored_hash = game.code_hash
+    db.rollback()
+    rate_limit(db, f"viewer-code:{game_id}:{client_ip(request)}", 8)
+    if not verify_secret(stored_hash, data.secret.strip()):
+        raise HTTPException(422, "קוד הכניסה למשחק שגוי.")
+    game, _ = authorized(db, game_id, bearer, admin=True)
+    if game.code_hash != stored_hash:
+        raise HTTPException(409, "קוד הכניסה השתנה. הזינו את הקוד העדכני.")
+    return {"version": game.viewer_code_version}
+
+
+@router.patch("/games/{game_id}/viewer-code")
+def reset_viewer_code(
+    game_id: str, data: ResetViewerCode, db: DB, bearer: Bearer, version: Version
+):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version, completed=True)
+    if verify_secret(game.code_hash, data.access_code):
+        raise HTTPException(422, "יש לבחור קוד כניסה חדש.")
+    game.code_hash = hash_secret(data.access_code)
+    game.viewer_code_version += 1
+    db.execute(
+        delete(GameSession).where(GameSession.game_id == game.id, GameSession.role == "viewer")
+    )
+    audit(db, game, "viewer_code_reset", "game", game.id)
+    return changed(db, game, "viewer_code_reset")
+
+
+@router.post("/games/{game_id}/messages/preview")
+def preview_message(game_id: str, data: MessageInput, db: DB, bearer: Bearer):
+    game, _ = authorized(db, game_id, bearer, admin=True)
+    player = get_player(db, game, data.player_id)
+    if data.message_type == "final" and game.status != "COMPLETED":
+        raise HTTPException(409, "אפשר להכין הודעת התחשבנות רק לאחר סיום המשחק.")
+    if data.message_type == "exit" and player.exited_at is None:
+        raise HTTPException(409, "אפשר להכין סיכום יציאה לשחקן שכבר יצא.")
+    snapshot = game_state(db, game, "admin")
+    return {
+        "message": financial_message(snapshot, player.id, data.message_type, data.include_linked)
+    }
+
+
+@router.post("/games/{game_id}/communication-events")
+def record_communication(
+    game_id: str,
+    data: CommunicationInput,
+    db: DB,
+    bearer: Bearer,
+    version: Version,
+):
+    game, _ = authorized(db, game_id, bearer, write=True)
+    mutation(game, version, completed=True)
+    player = get_player(db, game, data.player_id)
+    if data.message_type == "final" and game.status != "COMPLETED":
+        raise HTTPException(409, "אפשר לסמן התחשבנות רק לאחר סיום המשחק.")
+    key = (game.id, player.id, data.message_type)
+    event = db.get(CommunicationEvent, key)
+    if event and (event.status == data.status or event.status == "SENT"):
+        return game_state(db, game, "admin")
+    if event is None:
+        event = CommunicationEvent(
+            game_id=game.id, player_id=player.id, message_type=data.message_type
+        )
+        db.add(event)
+    event.status = data.status
+    return changed(db, game, "game_updated")

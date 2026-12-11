@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, CircleAlert, Coins, Flag, Wallet } from 'lucide-react'
+import { Check, CircleAlert, Coins, Flag, MessageCircle, Wallet } from 'lucide-react'
 import { ApiError, message } from './api'
 import { StatusPill } from './dashboard'
 import { agorot, inputMoney, jerusalem } from './format'
+import { MessagePreview, communicationLabels } from './messagePreview'
 import { ShareButtons, summaryText } from './sharing'
 import type { Game } from './types'
 import { Amount, Busy, Dialog, ErrorMessage } from './ui'
-import type { Mutate } from './useGame'
+import type { Mutate, ReadGame } from './useGame'
 
 type Edit = { version: number; fields: Record<string, string> }
 
@@ -30,7 +31,31 @@ function Transfers({ game }: { game: Game }) {
   </section>
 }
 
-export function Settlement({ game, mutate }: { game: Game; mutate: Mutate }) {
+function SettlementCommunication({ game, mutate, read }: { game: Game; mutate: Mutate; read: ReadGame }) {
+  const [selection, setSelection] = useState<string>()
+  const player = game.players.find(entry => entry.id === selection)
+  return <section className="panel settlement-panel">
+    <div className="section-heading">
+      <h2><MessageCircle size={21} /> שליחת התחשבנות לשחקנים</h2>
+      <button type="button" className="button secondary" onClick={() => setSelection('group')}>שתף בקבוצת וואטסאפ</button>
+    </div>
+    <ul className="transfer-list communication-list">
+      {game.players.map(entry => <li key={entry.id}>
+        <div><strong>{entry.display_name}</strong>
+          <div className="muted small">{entry.communication?.final ? communicationLabels[entry.communication.final] : 'טרם נשלח'}</div>
+        </div>
+        <span>{entry.balance ? <>{entry.balance < 0 ? 'לתשלום ' : 'לקבלה '}<Amount value={Math.abs(entry.balance)} /></> : 'מאוזן'}</span>
+        <button type="button" className="button secondary" onClick={() => setSelection(entry.id)}>
+          {entry.phone_number ? 'הכנת הודעה אישית' : 'תצוגה והעתקת הודעה'}
+        </button>
+      </li>)}
+    </ul>
+    {(player || selection === 'group') && <MessagePreview game={game} player={player}
+      initial={player ? 'final' : 'group_final'} mutate={mutate} read={read} close={() => setSelection(undefined)} />}
+  </section>
+}
+
+export function Settlement({ game, mutate, read }: { game: Game; mutate: Mutate; read: ReadGame }) {
   const storageKey = 'draft:' + game.id
   const complete = game.status === 'COMPLETED'
   const editing = game.role === 'admin' && !complete
@@ -164,6 +189,7 @@ export function Settlement({ game, mutate }: { game: Game; mutate: Mutate }) {
       {editing && edit && !conflict && !invalid && <button type="button" className="button secondary" disabled={saving} onClick={() => void save(edit)}>שמור טיוטה</button>}
     </section>
     {(complete || canFinish) && <Transfers game={game} />}
+    {complete && game.role === 'admin' && <SettlementCommunication game={game} mutate={mutate} read={read} />}
     {editing && <div className="finish-actions">
       <button type="button" className="button primary" disabled={!canFinish} onClick={() => { setConfirm(true); setFinishError('') }}><Flag size={18} /> אישור סיום משחק</button>
     </div>}

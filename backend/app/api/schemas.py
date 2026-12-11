@@ -1,6 +1,8 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from app.domain.contacts import normalize_phone
 
 MAX_AMOUNT = 100_000_000_000
 Money = Annotated[int, Field(ge=0, le=MAX_AMOUNT, strict=True)]
@@ -27,6 +29,15 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
 
 
+class PhoneInput(Input):
+    phone_number: Annotated[str, StringConstraints(max_length=64)] | None = None
+
+    @field_validator("phone_number")
+    @classmethod
+    def e164(cls, value: str | None) -> str | None:
+        return normalize_phone(value)
+
+
 class AdminPlayer(Input):
     name: Name
     method: Method = "SETTLE_LATER"
@@ -50,7 +61,7 @@ class PurchaseInput(Input):
     method: Method = "SETTLE_LATER"
 
 
-class PlayerInput(PurchaseInput):
+class PlayerInput(PurchaseInput, PhoneInput):
     name: Name
 
 
@@ -70,6 +81,11 @@ class StartHandoff(Chips):
 class ClaimHandoff(Input):
     code: HandoffCode
     admin_password: AdminPIN
+
+
+class ResetViewerCode(Input):
+    access_code: Code
+    confirmed: Literal[True]
 
 
 class Duration(Input):

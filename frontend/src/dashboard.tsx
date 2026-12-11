@@ -1,15 +1,18 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Banknote, Check, ChevronDown, Clock3, Coins, CreditCard, Ellipsis, Flag, LogOut, Plus,
-  Share2, Spade, Timer, Trash2, UserPlus, UsersRound, Wallet,
+  MessageCircle, Share2, Spade, Timer, Trash2, UserPlus, UsersRound, Wallet,
 } from 'lucide-react'
 import { ActionDialog, type Action } from './actions'
+import { ContactDialog, ContactImportDialog } from './contactDialogs'
+import type { Contact } from './contacts'
 import { jerusalem } from './format'
 import { HandoffDialog } from './handoff'
-import { Invite } from './sharing'
-import type { Game, Player, Status } from './types'
+import { MessagePreview } from './messagePreview'
+import { GameLink } from './sharing'
+import type { Game, MessageType, Player, Status } from './types'
 import { Amount } from './ui'
-import type { Mutate } from './useGame'
+import type { Mutate, ReadGame } from './useGame'
 
 export const statuses = { ACTIVE: 'משחק פעיל', EXPIRED: 'פג תוקף המשחק', COMPLETED: 'משחק הושלם' }
 
@@ -41,8 +44,9 @@ export function StatusPill({ status }: { status: Status }) {
   </span>
 }
 
-function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = false, open }: {
+function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = false, open, editContact, preview }: {
   player: Player; buyIn: number; admin: boolean; managesGame?: boolean; handingOff?: boolean; open: (action: Action) => void
+  editContact?: () => void; preview?: () => void
 }) {
   const exited = player.status === 'EXITED'
   return <article className="panel player-card" aria-label={player.display_name}>
@@ -98,6 +102,12 @@ function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = fa
         </li>)}
       </ul> : <p className="muted">אין רכישות רשומות.</p>}
     </details>
+    {(editContact || preview) && <div className="contact-actions">
+      {editContact && <button type="button" className="button quiet" onClick={editContact}>עריכת פרטי קשר</button>}
+      {preview && <button type="button" className="button secondary" onClick={preview}>
+        {player.phone_number ? <><MessageCircle size={17} /> שלח הודעה בוואטסאפ</> : 'הכנת הודעה'}
+      </button>}
+    </div>}
     {admin && !exited && <div className="player-buttons">
       <button type="button" className="button add-buy" aria-label={'רכישה נוספת עבור ' + player.display_name} disabled={handingOff} onClick={() => open({ type: 'add-purchase', player })}><Plus size={17} /><Amount value={buyIn} /></button>
       <button type="button" className="button secondary" onClick={() => open({ type: 'exit', player })}><LogOut size={16} /> יציאה</button>
@@ -105,9 +115,14 @@ function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = fa
   </article>
 }
 
-export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
-  const [dialog, setDialog] = useState<{ action: Action; snapshot: Game }>()
-  const [invite, setInvite] = useState(false)
+export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; read: ReadGame }) {
+  const [dialog, setDialog] = useState<{ action: Action; snapshot: Game; key: number }>()
+  const [invite, setInvite] = useState<'link' | 'invitation' | 'status'>()
+  const [importing, setImporting] = useState(false)
+  const [queued, setQueued] = useState<Contact[]>([])
+  const [editContact, setEditContact] = useState<string>()
+  const [preview, setPreview] = useState<{ playerId: string; type: MessageType; fromAdd?: boolean }>()
+  const dialogKey = useRef(0)
   const [handoffOpen, setHandoffOpen] = useState(false)
   const time = useClock()
   const status = game.status === 'ACTIVE' && Date.parse(game.expires_at) <= time ? 'EXPIRED' : game.status
@@ -115,10 +130,27 @@ export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
   const editable = admin && status === 'ACTIVE'
   const active = game.players.filter(player => player.status === 'ACTIVE')
   const exited = game.players.filter(player => player.status === 'EXITED')
+  const editingContact = game.players.find(player => player.id === editContact)
+  const previewPlayer = game.players.find(player => player.id === preview?.playerId)
   const handoff = game.admin_handoff && Date.parse(game.admin_handoff.expires_at) > time ? game.admin_handoff : null
+  function showAction(action: Action, snapshot = game) {
+    setDialog({ action, snapshot, key: ++dialogKey.current })
+  }
+  function nextContact(snapshot = game, remaining = queued) {
+    const [contact, ...rest] = remaining
+    setQueued(rest)
+    if (contact) showAction({ type: 'add-player', contact }, snapshot)
+    else setDialog(undefined)
+  }
   const open = (action: Action) => {
     if (action.type === 'exit' && action.player.id === game.admin_player_id) setHandoffOpen(true)
-    else setDialog({ action, snapshot: game })
+    else showAction(action)
+  }
+  function rosterCard(player: Player) {
+    return <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable}
+      managesGame={player.id === game.admin_player_id} handingOff={Boolean(handoff) && player.id === game.admin_player_id} open={open}
+      editContact={admin && status !== 'EXPIRED' ? () => setEditContact(player.id) : undefined}
+      preview={admin ? () => setPreview({ playerId: player.id, type: status === 'COMPLETED' ? 'final' : 'invitation' }) : undefined} />
   }
   return <main className="shell dashboard">
     <section className="game-heading">
@@ -128,7 +160,8 @@ export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
         <p className="game-buy"><Coins size={18} /> מחיר כניסה <Amount value={game.buy_in} /></p>
       </div>
       <div className="game-actions">
-        <button className="button secondary" type="button" onClick={() => setInvite(true)}><Share2 size={18} /> שתף משחק</button>
+        <button className="button secondary" type="button" onClick={() => setInvite(admin ? 'invitation' : 'link')}><Share2 size={18} /> שתף משחק</button>
+        {admin && <button className="button secondary" type="button" onClick={() => setInvite('status')}><MessageCircle size={18} /> שתף בקבוצת וואטסאפ</button>}
         {(admin || status === 'COMPLETED') && <a className="button primary" href={'/game/' + game.id + '/settlement'}><Flag size={18} /> {status === 'COMPLETED' ? 'סיכום משחק' : 'סיים משחק'}</a>}
       </div>
     </section>
@@ -147,16 +180,18 @@ export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
     </div>}
     <section className="roster" aria-labelledby="active-title">
       <div className="section-heading"><h2 id="active-title">שחקנים פעילים <span className="count">{active.length}</span></h2>
-        {editable && <button type="button" className="button primary" onClick={() => open({ type: 'add-player' })}><UserPlus size={18} /> הוסף שחקן</button>}
+        {editable && <div className="game-actions">
+          <button type="button" className="button primary" onClick={() => open({ type: 'add-player' })}><UserPlus size={18} /> הוסף שחקן</button>
+          <button type="button" className="button secondary" onClick={() => setImporting(true)}>ייבוא אנשי קשר</button>
+        </div>}
       </div>
-      {active.length ? <div className="player-grid">{active.map(player => <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable}
-        managesGame={player.id === game.admin_player_id} handingOff={Boolean(handoff) && player.id === game.admin_player_id} open={open} />)}</div>
+      {active.length ? <div className="player-grid">{active.map(rosterCard)}</div>
         : <div className="empty panel"><span className="section-icon"><Spade size={23} /></span><h3>אין שחקנים פעילים</h3>{editable && <p>הוסיפו שחקן כדי לרשום את הרכישה הראשונה.</p>}</div>}
     </section>
 
     <section className="roster" aria-labelledby="exited-title">
       <div className="section-heading"><h2 id="exited-title">שחקנים שיצאו <span className="count">{exited.length}</span></h2></div>
-      {exited.length ? <div className="player-grid">{exited.map(player => <PlayerCard key={player.id} player={player} buyIn={game.buy_in} admin={editable} open={open} />)}</div>
+      {exited.length ? <div className="player-grid">{exited.map(rosterCard)}</div>
         : <p className="empty-line">אף שחקן עדיין לא יצא.</p>}
     </section>
 
@@ -164,8 +199,22 @@ export function Dashboard({ game, mutate }: { game: Game; mutate: Mutate }) {
       {status !== 'COMPLETED' && <button className="button secondary" type="button" onClick={() => open({ type: 'extend' })}><Timer size={17} /> הארך משחק</button>}
       <button className="button quiet danger-text" type="button" onClick={() => open({ type: 'delete-game' })}><Trash2 size={17} /> מחק משחק</button>
     </div>}
-    {admin && dialog && <ActionDialog action={dialog.action} game={dialog.snapshot} mutate={mutate} close={() => setDialog(undefined)} />}
+    {admin && dialog && <ActionDialog key={dialog.key} action={dialog.action} game={dialog.snapshot} mutate={mutate}
+      close={() => dialog.action.type === 'add-player' ? nextContact() : setDialog(undefined)}
+      onImport={() => { setDialog(undefined); setQueued([]); setImporting(true) }}
+      onAdded={(snapshot, sendInvite) => {
+        if (sendInvite && snapshot.created_player_id && snapshot.players.some(player => player.id === snapshot.created_player_id)) {
+          setDialog(undefined)
+          setPreview({ playerId: snapshot.created_player_id, type: 'invitation', fromAdd: true })
+        } else nextContact(snapshot)
+      }} />}
     {editable && handoffOpen && <HandoffDialog game={{ ...game, admin_handoff: handoff }} mutate={mutate} close={() => setHandoffOpen(false)} />}
-    {invite && <Invite game={game} close={() => setInvite(false)} />}
+    {editable && importing && <ContactImportDialog game={game} close={() => setImporting(false)}
+      accept={contacts => { setImporting(false); nextContact(game, contacts) }} />}
+    {admin && editingContact && <ContactDialog game={game} player={editingContact} mutate={mutate} close={() => setEditContact(undefined)} />}
+    {admin && preview && previewPlayer && <MessagePreview game={game} player={previewPlayer} initial={preview.type} mutate={mutate} read={read}
+      close={() => { setPreview(undefined); if (preview.fromAdd) nextContact() }} />}
+    {invite === 'link' && <GameLink game={game} close={() => setInvite(undefined)} />}
+    {admin && invite && invite !== 'link' && <MessagePreview game={game} initial={invite} mutate={mutate} read={read} close={() => setInvite(undefined)} />}
   </main>
 }

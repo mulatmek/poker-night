@@ -7,7 +7,16 @@ from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
 from app.db import now
-from app.models import AdminHandoff, AuditLog, Game, GameSession, Player, Purchase, RequestRecord
+from app.models import (
+    AdminHandoff,
+    AuditLog,
+    CommunicationEvent,
+    Game,
+    GameSession,
+    Player,
+    Purchase,
+    RequestRecord,
+)
 
 ORIGIN = {"Origin": "http://localhost:5173"}
 SECRET = "0042"
@@ -47,7 +56,7 @@ def auth(client, path, role):
     return result.json()["token"]
 
 
-def add(client, path, token, version, name="דני", amount=5000, method="SETTLE_LATER"):
+def add(client, path, token, version, name="דני", amount=5000, method="SETTLE_LATER", phone=None):
     response = client.post(
         path + "/players",
         headers=headers(token, version, str(uuid4())),
@@ -55,6 +64,7 @@ def add(client, path, token, version, name="דני", amount=5000, method="SETTLE
             "name": name,
             "amount": amount,
             "method": method,
+            "phone_number": phone,
         },
     )
     assert response.status_code == 201, response.text
@@ -376,3 +386,172 @@ def test_handoff_expires_and_can_be_cancelled(client, postgres):
     assert after["role"] == "admin"
     assert after["players"][0]["status"] == "ACTIVE"
     assert after["admin_handoff"] is None
+
+
+def test_contacts_are_game_scoped_private_and_idempotent(client, postgres):
+    path, owner = create(client)
+    token = owner["Authorization"].split()[1]
+    viewer = auth(client, path, "viewer")
+    key = str(uuid4())
+    details = {"name": "נועה", "amount": 5000, "phone_number": "050-1234567"}
+    invalid = client.post(
+        path + "/players",
+        headers=headers(token, 1, key),
+        json={**details, "phone_number": "bad"},
+    )
+    assert invalid.status_code == 422 and "מספר טלפון" in invalid.json()["detail"]
+    first = client.post(path + "/players", headers=headers(token, 1, key), json=details).json()
+    replay = client.post(path + "/players", headers=headers(token, 1, key), json=details).json()
+    player_id = first["created_player_id"]
+    assert replay["created_player_id"] == player_id
+    assert replay["totals"]["purchased"] == 5000
+    player = first["players"][0]
+    assert player["phone_number"] == "+972501234567"
+    assert player["updated_at"] and player["joined_at"]
+    contact = f"{path}/players/{player_id}/contact"
+    assert mutate(client, "PATCH", contact, viewer, 2, {"phone_number": None}).status_code == 403
+
+    other, other_admin = create(client)
+    other_token = other_admin["Authorization"].split()[1]
+    assert (
+        mutate(
+            client,
+            "PATCH",
+            f"{other}/players/{player_id}/contact",
+            other_token,
+            1,
+            {"phone_number": None},
+        ).status_code
+        == 404
+    )
+    updated = mutate(client, "PATCH", contact, token, 2, {"phone_number": "+1 202 555 0103"}).json()
+    assert updated["players"][0]["phone_number"] == "+12025550103"
+    cleared = mutate(client, "PATCH", contact, token, 3, {"phone_number": ""}).json()
+    assert cleared["players"][0]["phone_number"] is None
+
+    group = path + "/whatsapp-group"
+    assert (
+        mutate(client, "PATCH", group, token, 4, {"url": "https://example.invalid"}).status_code
+        == 422
+    )
+    invite = "https://chat.whatsapp.com/abcdefghijklmnop"
+    assert (
+        mutate(client, "PATCH", group, token, 4, {"url": invite}).json()[
+            "whatsapp_group_invite_url"
+        ]
+        == invite
+    )
+    status_path = path + "/communication-events"
+    data = {"player_id": player_id, "message_type": "invitation", "status": "OPENED"}
+    assert mutate(client, "POST", status_path, viewer, 5, data).status_code == 403
+    opened = mutate(client, "POST", status_path, token, 5, data).json()
+    assert opened["players"][0]["communication"] == {"invitation": "OPENED"}
+    marked = mutate(client, "POST", status_path, token, 6, {**data, "status": "SENT"}).json()
+    assert marked["players"][0]["communication"] == {"invitation": "SENT"}
+    assert mutate(client, "POST", status_path, token, 7, data).json()["version"] == 7
+
+    public = client.get(path, headers=headers(viewer))
+    assert "whatsapp_group_invite_url" not in public.json()
+    assert "viewer_code_version" not in public.json()
+    assert (
+        not {"phone_number", "contact_identity_id", "communication"}
+        & public.json()["players"][0].keys()
+    )
+    assert (
+        client.post(
+            path + "/messages/preview",
+            headers=headers(viewer),
+            json={"player_id": player_id, "message_type": "purchases"},
+        ).status_code
+        == 403
+    )
+    with postgres() as db:
+        audit = str(db.scalars(select(AuditLog.new_value)).all())
+        assert "+972501234567" not in audit and invite not in audit
+    assert mutate(client, "DELETE", path, token, 7).status_code == 204
+    with postgres() as db:
+        assert db.get(CommunicationEvent, (path.split("/")[-1], player_id, "invitation")) is None
+        assert db.get(Player, player_id) is None
+
+
+def test_viewer_code_reset_revokes_sessions_and_verification_is_admin_only(client):
+    path, owner = create(client)
+    token = owner["Authorization"].split()[1]
+    viewer = auth(client, path, "viewer")
+    endpoint = path + "/viewer-code"
+    assert (
+        client.post(
+            endpoint + "/verify", headers=headers(viewer), json={"secret": CODE}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(endpoint + "/verify", headers=owner, json={"secret": "wrong"}).status_code
+        == 422
+    )
+    assert client.post(endpoint + "/verify", headers=owner, json={"secret": CODE}).json() == {
+        "version": 1
+    }
+    assert (
+        mutate(
+            client, "PATCH", endpoint, token, 1, {"access_code": "חדש1234", "confirmed": False}
+        ).status_code
+        == 422
+    )
+    with client.websocket_connect(path + "/ws", headers=ORIGIN) as socket:
+        socket.send_text(viewer)
+        assert socket.receive_json()["event"] == "ready"
+        reset = mutate(
+            client, "PATCH", endpoint, token, 1, {"access_code": "חדש1234", "confirmed": True}
+        )
+        assert reset.status_code == 200
+        assert reset.json()["viewer_code_version"] == 2
+        assert "חדש1234" not in reset.text
+        assert socket.receive_json()["event"] == "viewer_code_reset"
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()
+    assert client.get(path, headers=headers(viewer)).status_code == 401
+    assert client.get(path, headers=owner).status_code == 200
+    assert client.post(path + "/auth/viewer", json={"secret": CODE}).status_code == 401
+    assert client.post(path + "/auth/viewer", json={"secret": "חדש1234"}).status_code == 200
+
+
+def test_private_final_preview_uses_final_data_and_explicitly_linked_entries(client, postgres):
+    path, owner = create(client)
+    token = owner["Authorization"].split()[1]
+    game = add(client, path, token, 1, name="נועה", method="CASH", phone="050-1234567")
+    first = game["players"][0]["id"]
+    game = add(client, path, token, 2, name="נועה", phone="+972501234567")
+    returning = game["players"][1]["id"]
+    assert game["players"][0]["phone_number"] == game["players"][1]["phone_number"]
+    assert all(entry["contact_identity_id"] is None for entry in game["players"])
+    contact = f"{path}/players/{returning}/contact"
+    preview = path + "/messages/preview"
+    query = {"player_id": first, "message_type": "final", "include_linked": True}
+    assert client.post(preview, headers=owner, json=query).status_code == 409
+    assert (
+        mutate(client, "PATCH", contact, token, 3, {"link_to_player_id": first}).status_code == 422
+    )
+    linked = mutate(
+        client, "PATCH", contact, token, 3, {"link_to_player_id": first, "confirm_identity": True}
+    ).json()
+    assert (
+        linked["players"][0]["contact_identity_id"] == linked["players"][1]["contact_identity_id"]
+    )
+    with postgres.begin() as db:
+        db.get(Game, path.split("/")[-1]).expires_at = now() - timedelta(seconds=1)
+    assert mutate(client, "PATCH", contact, token, 4, {"phone_number": None}).status_code == 409
+    draft = {"values": {first: 0, returning: 10000}}
+    assert mutate(client, "PUT", path + "/settlement/draft", token, 4, draft).json()["balanced"]
+    final = mutate(client, "POST", path + "/complete", token, 5).json()
+    assert final["status"] == "COMPLETED"
+    response = client.post(preview, headers=owner, json=query)
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "סך הרכישות: 100 ₪" in response.json()["message"]
+    assert "מקופת המזומן: 50 ₪" in response.json()["message"]
+    assert "נועה (2)" in response.json()["message"]
+    assert len(final["transfers"]) == 1
+    assert (
+        mutate(client, "PATCH", contact, token, 6, {"phone_number": "+12025550103"}).status_code
+        == 200
+    )

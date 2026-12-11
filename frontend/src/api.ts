@@ -43,9 +43,8 @@ export function gameSocket(id: string): WebSocket {
   return new WebSocket(url)
 }
 
-export function remember(session: Session, participantCode?: string) {
+export function remember(session: Session) {
   localStorage.setItem('session:' + session.game_id, session.token)
-  if (participantCode) sessionStorage.setItem('code:' + session.game_id, participantCode)
 }
 
 export function message(error: unknown): string {

@@ -210,3 +210,11 @@ dialog form { margin-block-start: 12px; }
 label.participation-toggle { display: flex; flex-direction: row; align-items: center; min-height: 44px; }
 .participation-toggle input { appearance: auto; inline-size: 18px; block-size: 18px; min-height: 0; padding: 0; accent-color: var(--accent); }
 .player-identity .manager-tag { color: var(--accent); }
+
+.contact-actions, .dialog-recipient { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-block: 8px; }
+.contact-actions { border-block-start: 1px solid var(--line); padding-block-start: 7px; }
+.contact-import-list { display: grid; gap: 8px; max-height: 48dvh; overflow-y: auto; margin-block: 12px; }
+.contact-candidate { border: 1px solid var(--line); padding: 8px; border-radius: 9px; }
+.contact-candidate label:last-child { margin-block-end: 0; }
+.communication-list li { flex-wrap: wrap; }
+dialog textarea { resize: vertical; }
