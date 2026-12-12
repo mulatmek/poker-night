@@ -1,14 +1,8 @@
 name: App version
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      pull-request:
-        description: Number of a merged pull request to retry
-        required: true
-        type: number
 
 permissions:
   contents: write
@@ -17,42 +11,17 @@ permissions:
 
 jobs:
   bump:
-    if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
-          # Run only the code already merged to main, including for PRs from forks.
           ref: refs/heads/main
           fetch-depth: 0
-      - name: Publish one version per merged pull request
+      - name: Publish app version before release checks
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs['pull-request'] }}
         run: |
-          set -euo pipefail
-          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          merge_sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
-          [[ "$merge_sha" =~ ^[0-9a-f]{40}$ ]]
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          for attempt in {1..8}; do
-            git fetch origin main
-            git reset --hard origin/main
-            git merge-base --is-ancestor "$merge_sha" HEAD
-            marker="Version-PR: #$PR_NUMBER"
-            if [[ -n $(git log -1 --format=%H --grep="^$marker$") ]]; then
-              break
-            fi
-            version=$(python3 .github/scripts/bump-app-version.py)
-            git add -- version.toml
-            git commit -m "Bump app version to $version" -m "$marker"
-            if git push origin HEAD:refs/heads/main; then
-              break
-            fi
-            [[ "$attempt" -lt 8 ]]
-            sleep "$attempt"
-          done
-          # A push using GITHUB_TOKEN does not trigger push workflows.
-          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main
+          python3 .github/scripts/bump-app-version.py
