@@ -21,9 +21,9 @@ Run one **Render Free Web Service** for the web app, API, and WebSockets. Store 
 
 ## Automatic updates
 
-A pull request merged into `main` triggers the **App version** workflow. It adds one patch increment to the app version in root `version.toml` and commits it to `main`. For example, `1.0.0` becomes `1.0.1`. The backend package version in `backend/pyproject.toml` has its own release schedule.
+A pull request merged into `main` triggers **App version** through the resulting push to `main`. The workflow adds one patch increment in root `version.toml` for each merged PR since the last version commit. When merges land close together, one commit can include several increments. The backend package version in `backend/pyproject.toml` has its own release schedule.
 
-The version workflow dispatches the **poker-night** checks on `main`. Render watches changes to `version.toml` and deploys after checks pass for the release commit. The checks compare the version returned by the release container with the TOML value. The new container runs Alembic migrations before taking traffic. For a failed version workflow, retry the run or dispatch **App version** with the merged PR number. The workflow checks whether that PR already received a bump before committing again.
+**App version** pushes the version commit to `main` together with a tag such as `app-v1.0.2`. It then dispatches **poker-night** checks on that tag, so the checks run against the same commit even if another PR merges. Render watches `version.toml` on `main` and deploys after checks pass for the version commit. The release checks verify the version in the Docker image. The new container runs Alembic migrations before taking traffic. Retry a failed run or dispatch **App version** on `main` to finish publishing without applying the same increment twice.
 
 Check **GitHub → Actions** for test results and **Render → poker-night → Deploys** for rollout status. After Render shows **Live**, compare `version` and `revision` from `/api/v1/health` with `version.toml` and the GitHub release commit. The home page shows the app version. The health endpoint also reports `backend_version`, which is the version used by OpenAPI. In the Render service settings, **Auto-Deploy** should say **After CI Checks Pass**. [Render automatic deployments](https://render.com/docs/deploys)
 
