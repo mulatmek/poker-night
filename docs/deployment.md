@@ -21,9 +21,11 @@ Run one **Render Free Web Service** for the web app, API, and WebSockets. Store 
 
 ## Automatic updates
 
-Push or merge into GitHub's `main` branch. The **poker-night** GitHub Actions check runs linting, type checks, PostgreSQL integration tests, and browser tests against the release container. The Render Blueprint watches `main` and deploys after the checks pass. The new container runs Alembic migrations before taking traffic. A failed check blocks the automatic deploy.
+A pull request merged into `main` triggers the **App version** workflow. It adds one patch increment to the app version in root `version.toml` and commits it to `main`. For example, `1.0.0` becomes `1.0.1`. The backend package version in `backend/pyproject.toml` has its own release schedule.
 
-Check **GitHub → Actions** for test results and **Render → poker-night → Deploys** for rollout status. After Render shows **Live**, open `/api/v1/health` on the app's URL and compare the returned `revision` with the new GitHub commit. In the Render service settings, **Auto-Deploy** should say **After CI Checks Pass**. The existing Render database secret stays in place. [Render automatic deployments](https://render.com/docs/deploys)
+The version workflow dispatches the **poker-night** checks on `main`. Render watches changes to `version.toml` and deploys after checks pass for the release commit. The checks compare the version returned by the release container with the TOML value. The new container runs Alembic migrations before taking traffic. For a failed version workflow, retry the run or dispatch **App version** with the merged PR number. The workflow checks whether that PR already received a bump before committing again.
+
+Check **GitHub → Actions** for test results and **Render → poker-night → Deploys** for rollout status. After Render shows **Live**, compare `version` and `revision` from `/api/v1/health` with `version.toml` and the GitHub release commit. The home page shows the app version. The health endpoint also reports `backend_version`, which is the version used by OpenAPI. In the Render service settings, **Auto-Deploy** should say **After CI Checks Pass**. [Render automatic deployments](https://render.com/docs/deploys)
 
 ## Free-tier limits
 

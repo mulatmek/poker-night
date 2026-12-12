@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 from app.api.routes import router
 from app.frontend import mount_frontend
 from app.realtime import stream
+from app.version import BACKEND_VERSION
 
 service_url = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
 default_origins = service_url or "http://localhost:5173,http://127.0.0.1:5173"
@@ -23,7 +24,7 @@ if service_url and service_url not in origins:
 if "*" in origins:
     raise ValueError("CORS_ORIGINS must contain explicit origins")
 
-app = FastAPI(title="Poker Night", version="1.0.0")
+app = FastAPI(title="Poker Night", version=BACKEND_VERSION)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,

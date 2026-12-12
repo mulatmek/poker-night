@@ -15,6 +15,7 @@ ENV PYTHONUNBUFFERED=1 UV_NO_CACHE=1
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
+COPY version.toml /version.toml
 COPY backend/app app
 COPY backend/alembic alembic
 COPY backend/alembic.ini backend/start.sh ./

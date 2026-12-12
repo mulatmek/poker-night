@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: poker-night-${{ github.ref }}
+  group: poker-night-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -80,7 +80,10 @@ jobs:
             -e DATABASE_URL -e RENDER_EXTERNAL_URL=http://localhost:8000 \
             -e RENDER_GIT_COMMIT="$GITHUB_SHA" poker-night:ci
           health=$(curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/api/v1/health)
-          jq -e --arg sha "$GITHUB_SHA" '.status == "ok" and .revision == $sha' <<< "$health"
+          version=$(python -c 'import tomllib; print(tomllib.load(open("version.toml", "rb"))["app"]["version"])')
+          backend_version=$(python -c 'import tomllib; print(tomllib.load(open("backend/pyproject.toml", "rb"))["project"]["version"])')
+          jq -e --arg sha "$GITHUB_SHA" --arg version "$version" --arg backend "$backend_version" \
+            '.status == "ok" and .revision == $sha and .version == $version and .backend_version == $backend' <<< "$health"
       - run: npm run test:e2e
         working-directory: frontend
         env:

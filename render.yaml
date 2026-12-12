@@ -9,6 +9,9 @@ services:
     dockerContext: .
     healthCheckPath: /api/v1/health
     autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - version.toml
     envVars:
       - key: DATABASE_URL
         sync: false

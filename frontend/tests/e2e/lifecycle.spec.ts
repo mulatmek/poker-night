@@ -6,6 +6,10 @@ const code = 'חברים123'
 
 async function createGame(page: Page, bitLink?: string, chips?: { buyIn: string; count: string }) {
   await page.goto('/')
+  const health = await page.request.get('/api/v1/health')
+  const { version } = await health.json()
+  expect(version).toMatch(/^\d+\.\d+\.\d+$/)
+  await expect(page.getByText(`גרסת האפליקציה ${version}`, { exact: true })).toBeVisible()
   await page.getByLabel('שם המשחק').fill(name)
   await page.getByLabel('קוד כניסה').fill(code)
   await page.getByLabel('סיסמת מנהל').fill(secret)
