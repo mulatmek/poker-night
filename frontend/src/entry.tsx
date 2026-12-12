@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Banknote, CircleCheck, Clock3, KeyRound, Plus, ShieldCheck, Spade, UsersRound } from 'lucide-react'
 import { api, message, remember } from './api'
 import { agorot, chipCount } from './format'
@@ -8,10 +8,18 @@ import { cacheViewerCode } from './viewerCode'
 
 export function Home({ navigate }: { navigate: (path: string) => void }) {
   const [busy, setBusy] = useState(false)
+  const [version, setVersion] = useState('')
   const [error, setError] = useState('')
   const [participate, setParticipate] = useState(false)
   const [method, setMethod] = useState<Method>('SETTLE_LATER')
   const [bitGroupUrl, setBitGroupUrl] = useState('')
+  useEffect(() => {
+    const network = new AbortController()
+    void api<{ version: string }>('/health', { signal: network.signal })
+      .then(result => setVersion(result.version))
+      .catch(() => { /* Keep the entry form available while the API is unavailable. */ })
+    return () => network.abort()
+  }, [])
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = formData(event)
     if (busy) return
@@ -92,6 +100,7 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
             {busy ? <Busy>מתחברים לשרת, ייתכן שהשרת מתעורר…</Busy> : <><Plus size={18} /> פתח משחק חדש</>}
           </button>
         </form>
+        {version && <p className="muted small">גרסת האפליקציה <bdi dir="ltr">{version}</bdi></p>}
       </section>
     </main>
   </>

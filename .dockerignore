@@ -1,5 +1,6 @@
 **
 !Dockerfile
+!version.toml
 !backend/
 !backend/pyproject.toml
 !backend/uv.lock

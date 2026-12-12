@@ -24,6 +24,7 @@ from app.models import (
     new_id,
 )
 from app.realtime import publish
+from app.version import APP_VERSION, BACKEND_VERSION
 
 from .contact_schemas import CommunicationInput, ContactInput, GroupInput, MessageInput
 from .schemas import (
@@ -244,7 +245,7 @@ def require_no_bit_receipt(player: Player) -> None:
 @router.get("/health")
 def health(db: DB) -> dict[str, str]:
     db.execute(select(1))
-    response = {"status": "ok"}
+    response = {"status": "ok", "version": APP_VERSION, "backend_version": BACKEND_VERSION}
     if revision := os.environ.get("RENDER_GIT_COMMIT"):
         response["revision"] = revision
     return response
