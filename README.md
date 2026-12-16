@@ -18,7 +18,7 @@ With Docker and Docker Compose installed, start the app with the following comma
 docker compose up --build
 ```
 
-Open [the game dashboard](http://localhost:5173). The backend exposes [OpenAPI documentation](http://localhost:8000/docs) and [a health check](http://localhost:8000/api/v1/health). PostgreSQL uses a named volume. Restarting the services preserves games.
+Open [the game dashboard](http://localhost:5173). The backend exposes [OpenAPI documentation](http://localhost:8000/docs) and [a health check](http://localhost:8000/api/v1/health). PostgreSQL uses a named Docker volume. Restarting the services preserves games.
 
 For a native setup, start PostgreSQL and create a database called `poker`. With Python 3.12, uv, and Node 22 installed, use two terminals.
 
