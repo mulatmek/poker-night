@@ -118,6 +118,13 @@ class GameSession(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
 
 
+class OwnerSession(Base):
+    __tablename__ = "owner_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class AdminHandoff(Base):
     __tablename__ = "admin_handoffs"
     __table_args__ = (

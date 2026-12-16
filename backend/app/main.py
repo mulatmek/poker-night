@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 
+from app.api.owner import router as owner_router
 from app.api.routes import router
 from app.frontend import mount_frontend
 from app.realtime import stream
@@ -32,6 +33,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "If-Match", "Idempotency-Key"],
 )
 app.include_router(router)
+app.include_router(owner_router)
 
 
 @app.middleware("http")

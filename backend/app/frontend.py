@@ -29,6 +29,8 @@ def mount_frontend(app: FastAPI, directory: Path, service_url: str) -> None:
     app.mount("/assets", StaticFiles(directory=directory / "assets"), name="frontend-assets")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/owner", include_in_schema=False)
+    @app.get("/owner/", include_in_schema=False)
     @app.get("/game/{game_id}", include_in_schema=False)
     @app.get("/game/{game_id}/settlement", include_in_schema=False)
     def frontend() -> FileResponse:

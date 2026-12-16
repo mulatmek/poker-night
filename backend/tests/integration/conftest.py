@@ -40,6 +40,10 @@ def monkeypatch_session():
 @pytest.fixture
 def client(postgres):
     with postgres.begin() as db:
-        db.execute(text("TRUNCATE poker_night.games, poker_night.rate_limits CASCADE"))
+        db.execute(
+            text(
+                "TRUNCATE poker_night.games, poker_night.rate_limits, poker_night.owner_sessions CASCADE"
+            )
+        )
     with TestClient(app) as browser:
         yield browser

@@ -49,8 +49,9 @@ def totals(players: Iterable[PlayerFunds]) -> Totals:
     )
 
 
-def valid_purchase(amount: int, buy_in: int) -> bool:
-    return buy_in > 0 and amount > 0 and amount % buy_in == 0
+def purchase_chips(amount: int, buy_in: int, chips_per_buy_in: int) -> int | None:
+    count, remainder = divmod(amount * chips_per_buy_in, buy_in)
+    return None if remainder else count
 
 
 def estimated_chip_value(count: int, buy_in: int, chips_per_buy_in: int) -> int:

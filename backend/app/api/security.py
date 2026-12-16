@@ -4,7 +4,7 @@ from secrets import token_urlsafe
 from threading import BoundedSemaphore
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
+from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import HTTPException
 from sqlalchemy import case, delete, select
 from sqlalchemy.dialects.postgresql import insert
@@ -30,7 +30,7 @@ def verify_secret(stored: str, value: str) -> bool:
     try:
         with hash_slots:
             return hasher.verify(stored, value)
-    except VerificationError:
+    except (InvalidHashError, VerificationError):
         return False
 
 

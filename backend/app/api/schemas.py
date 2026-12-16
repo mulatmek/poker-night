@@ -49,6 +49,7 @@ class PhoneInput(Input):
 
 class AdminPlayer(Input):
     name: Name
+    amount: PositiveMoney | None = None
     method: Method = "SETTLE_LATER"
 
 

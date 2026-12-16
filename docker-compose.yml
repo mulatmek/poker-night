@@ -20,6 +20,8 @@ services:
       target: backend
     environment:
       DATABASE_URL: postgresql://poker:${POSTGRES_PASSWORD:-poker}@postgres:5432/poker
+      OWNER_USERNAME: ${OWNER_USERNAME:-}
+      OWNER_PASSWORD_HASH: ${OWNER_PASSWORD_HASH:-}
       CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
     depends_on:
       postgres:
