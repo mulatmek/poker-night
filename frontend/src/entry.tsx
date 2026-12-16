@@ -32,11 +32,14 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
       if (!chipsPerBuyIn) validation('יש להזין מספר שלם וחיובי של ז׳יטונים לכניסה.')
       const code = String(data.get('access_code')).trim()
       if (code.length < 4) validation('קוד הכניסה צריך לכלול לפחות ארבעה תווים.')
+      const initialAmount = String(data.get('admin_player_amount') ?? '').trim()
+      const amount = initialAmount ? agorot(initialAmount) : undefined
+      if (participate && initialAmount && !amount) validation('יש להזין סכום רכישה חיובי בשקלים.')
       const response = await api<Session>('/games', { method: 'POST', body: {
         name: data.get('name'), buy_in: buyIn, chips_per_buy_in: chipsPerBuyIn,
         access_code: code, admin_password: data.get('admin_password'),
         hours: Number(data.get('hours')),
-        admin_player: participate ? { name: data.get('admin_player_name'), method } : undefined,
+        admin_player: participate ? { name: data.get('admin_player_name'), amount, method } : undefined,
         bit_group_url: String(data.get('bit_group_url') ?? '').trim() || undefined,
         bit_custodian: String(data.get('bit_custodian') ?? '').trim() || undefined,
       } })
@@ -81,7 +84,10 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
             <label className="participation-toggle"><input type="checkbox" checked={participate} onChange={event => setParticipate(event.target.checked)} /> אני משתתף גם כשחקן</label>
             {participate && <>
               <label>השם שלי במשחק<input name="admin_player_name" required maxLength={100} /></label>
-              <p className="muted small">תירשם רכישה ראשונה במחיר הכניסה.</p>
+              <label>סכום רכישה ראשונה (₪)
+                <input name="admin_player_amount" dir="ltr" inputMode="decimal" placeholder="מחיר הכניסה" />
+              </label>
+              <p className="muted small">השאירו ריק כדי להשתמש במחיר הכניסה. סכום מותאם צריך להתאים למספר שלם של ז׳יטונים.</p>
               <MethodSelect value={method} change={setMethod} bit={Boolean(bitGroupUrl.trim())} />
             </>}
             <details className="purchase-log">
@@ -100,6 +106,7 @@ export function Home({ navigate }: { navigate: (path: string) => void }) {
             {busy ? <Busy>מתחברים לשרת, ייתכן שהשרת מתעורר…</Busy> : <><Plus size={18} /> פתח משחק חדש</>}
           </button>
         </form>
+        <a className="button quiet" href="/owner">ניהול כללי</a>
         {version && <p className="muted small">גרסת האפליקציה <bdi dir="ltr">{version}</bdi></p>}
       </section>
     </main>

@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.db import db_session, now
-from app.domain.finance import estimated_chip_value, valid_purchase
+from app.domain.finance import estimated_chip_value, purchase_chips
 from app.domain.messages import financial_message
 from app.models import (
     AdminHandoff,
@@ -173,8 +173,11 @@ def display_name(db: Session, game: Game, name: str, player_id: str = "") -> str
 
 
 def check_purchase(game: Game, data: PurchaseInput) -> None:
-    if not valid_purchase(data.amount, game.buy_in):
-        raise HTTPException(422, "סכום הרכישה חייב להיות כפולה של מחיר הכניסה.")
+    if (
+        game.chips_per_buy_in is not None
+        and purchase_chips(data.amount, game.buy_in, game.chips_per_buy_in) is None
+    ):
+        raise HTTPException(422, "סכום הרכישה צריך להתאים למספר שלם של ז׳יטונים.")
     if data.method == "BIT" and not game.bit_group_url:
         raise HTTPException(422, "אפשר לרשום תשלום ב־bit רק במשחק עם קבוצת איסוף.")
 
@@ -269,7 +272,15 @@ def create_game(data: CreateGame, request: Request, db: DB) -> dict[str, str]:
     audit(db, game, "game_created", "game", game.id, after={"name": game.name})
     if data.admin_player:
         player = create_player(
-            db, game, PlayerInput(amount=game.buy_in, **data.admin_player.model_dump())
+            db,
+            game,
+            PlayerInput(
+                name=data.admin_player.name,
+                amount=data.admin_player.amount
+                if data.admin_player.amount is not None
+                else game.buy_in,
+                method=data.admin_player.method,
+            ),
         )
         game.admin_player_id = player.id
     response = new_session(db, game, "admin")

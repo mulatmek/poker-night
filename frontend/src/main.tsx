@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ShieldCheck, WifiOff } from 'lucide-react'
 import { Dashboard } from './dashboard'
 import { Home, Join } from './entry'
+import { OwnerDashboard } from './owner'
 import { Settlement } from './settlement'
 import { Brand, Busy, ErrorMessage } from './ui'
 import { useGame } from './useGame'
@@ -88,6 +89,7 @@ function App({ initialRoute }: { initialRoute: ReturnType<typeof readRoute> }) {
   const match = gamePath.exec(path)
   if (match) return <GameRoute key={match[1]} id={match[1]} settlement={Boolean(match[2])}
     handoffCode={handoffCode} clearHandoff={() => setRoute({ path })} />
+  if (path === '/owner' || path === '/owner/') return <OwnerDashboard />
   if (path === '/') return <Home navigate={destination => {
     window.history.pushState(null, '', destination)
     setRoute({ path: destination })

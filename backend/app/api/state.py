@@ -89,7 +89,7 @@ def game_state(db: Session, game: Game, role: str) -> dict[str, Any]:
     if chips_per_buy_in is not None:
         counts.update(draft)
         chip_total = (
-            sum(purchase.amount // game.buy_in for purchase in purchases) * chips_per_buy_in
+            sum(purchase.amount for purchase in purchases) * chips_per_buy_in // game.buy_in
         )
         chip_difference = sum(counts.values()) - chip_total
         if not game.completed_at:

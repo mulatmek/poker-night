@@ -56,7 +56,9 @@ function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = fa
       <span className={'avatar ' + (exited ? 'inactive' : '')}>{Array.from(player.name)[0]}</span>
       <div className="player-identity"><h3>{player.display_name}</h3>
         {managesGame && <p className="manager-tag">מנהל המשחק</p>}
-        <p className="muted">{exited && player.exited_at ? 'יצא ' + jerusalem(player.exited_at) : player.buy_ins + ' ' + (player.buy_ins === 1 ? 'כניסה' : 'כניסות')}</p>
+        <p className="muted">{exited && player.exited_at ? 'יצא ' + jerusalem(player.exited_at) : player.purchased % buyIn
+          ? player.purchases.length + ' ' + (player.purchases.length === 1 ? 'רכישה' : 'רכישות')
+          : player.buy_ins + ' ' + (player.buy_ins === 1 ? 'כניסה' : 'כניסות')}</p>
       </div>
       {admin && <details className="action-menu">
         <summary className="icon-button" aria-label={'פעולות עבור ' + player.display_name}><Ellipsis size={21} /></summary>

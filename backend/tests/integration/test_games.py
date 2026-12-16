@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
+from app.api.security import hash_secret
 from app.db import now
 from app.models import (
     AdminHandoff,
@@ -73,6 +74,74 @@ def add(client, path, token, version, name="דני", amount=5000, method="SETTLE
 
 def mutate(client, method, path, token, version, body=None):
     return client.request(method, path, headers=headers(token, version), json=body)
+
+
+def test_partial_purchases_can_be_created_edited_and_settled(client):
+    path, admin = create(client, chips_per_buy_in=50, admin_player={"name": "מנהל", "amount": 2500})
+    token = admin["Authorization"].split()[1]
+    game = add(client, path, token, 1, amount=2500)
+    player = next(row for row in game["players"] if row["id"] != game["admin_player_id"])
+    purchase_path = f"{path}/players/{player['id']}/purchases"
+    key = str(uuid4())
+    payload = {"amount": 1500}
+    assert (
+        client.post(purchase_path, json=payload, headers=headers(token, 2, key)).status_code == 201
+    )
+    replay = client.post(purchase_path, json=payload, headers=headers(token, 2, key)).json()
+    assert replay["chip_total"] == 65
+    purchase = f"{path}/purchases/{player['purchases'][0]['id']}"
+    assert mutate(client, "PATCH", purchase, token, 2, {"amount": 1000}).status_code == 409
+    assert mutate(client, "PATCH", purchase, token, 3, {"amount": 1001}).status_code == 422
+    corrected = mutate(client, "PATCH", purchase, token, 3, {"amount": 1000}).json()
+    assert corrected["chip_total"] == 50 and corrected["totals"]["purchased"] == 5000
+    counts = {player["id"]: 35, game["admin_player_id"]: 15}
+    assert mutate(
+        client, "PUT", path + "/settlement/draft", token, 4, {"chip_counts": counts}
+    ).json()["balanced"]
+    final = mutate(client, "POST", path + "/complete", token, 5).json()
+    assert final["status"] == "COMPLETED" and final["totals"]["difference"] == 0
+
+
+def test_owner_dashboard_is_separate_and_only_returns_game_summaries(client, postgres, monkeypatch):
+    monkeypatch.delenv("OWNER_USERNAME", raising=False)
+    monkeypatch.delenv("OWNER_PASSWORD_HASH", raising=False)
+    paths = {status: create(client, name=status) for status in ("ACTIVE", "EXPIRED", "COMPLETED")}
+    with postgres.begin() as db:
+        db.get(Game, paths["EXPIRED"][0].split("/")[-1]).expires_at = now() - timedelta(hours=1)
+        db.get(Game, paths["COMPLETED"][0].split("/")[-1]).completed_at = now()
+
+    dashboard = "https://testserver/api/v1/owner"
+    login = {"username": "test-owner", "password": "test-only dashboard password"}
+    assert client.post(dashboard + "/session", json=login).status_code == 401
+    monkeypatch.setenv("OWNER_USERNAME", login["username"])
+    monkeypatch.setenv("OWNER_PASSWORD_HASH", hash_secret(login["password"]))
+    path, admin = paths["ACTIVE"]
+    assert client.get(dashboard + "/games", headers=admin).status_code == 401
+    assert (
+        client.post(dashboard + "/session", json={**login, "password": SECRET}).status_code == 401
+    )
+    result = client.post(dashboard + "/session", json=login)
+    assert result.status_code == 204 and not result.content
+    cookie = result.headers["set-cookie"]
+    assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict"))
+    owner_token = client.cookies["poker_owner"]
+    overview = client.get(dashboard + "/games")
+    assert overview.headers["Cache-Control"] == "no-store"
+    assert {row["name"]: row["status"] for row in overview.json()} == {
+        status: status for status in paths
+    }
+    assert set(overview.json()[0]) == {
+        "id",
+        "name",
+        "status",
+        "created_at",
+        "expires_at",
+        "completed_at",
+    }
+    assert client.get("https://testserver" + path, headers=headers(owner_token)).status_code == 401
+    assert client.delete(dashboard + "/session").status_code == 204
+    client.cookies.set("poker_owner", owner_token, path="/api/v1/owner")
+    assert client.get(dashboard + "/games").status_code == 401
 
 
 def test_chip_counts_close_to_the_exact_pot_without_overstating_early_bit_debt(client):
@@ -213,7 +282,7 @@ def test_isolation_and_corrections(client):
         == 404
     )
     purchase_url = one + "/purchases/" + purchase["id"]
-    assert mutate(client, "PATCH", purchase_url, token, 2, {"amount": 5000}).status_code == 422
+    assert mutate(client, "PATCH", purchase_url, token, 2, {"amount": 0}).status_code == 422
     corrected = mutate(
         client, "PATCH", purchase_url, token, 2, {"amount": 3125, "method": "SETTLE_LATER"}
     ).json()

@@ -36,7 +36,9 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
   const [contactName, setContactName] = useState(action.type === 'add-player' ? action.contact?.name ?? '' : '')
   const [phone, setPhone] = useState(action.type === 'add-player' ? action.contact?.phone ?? '' : '')
   const [method, setMethod] = useState<Method>('purchase' in action ? action.purchase.method : 'SETTLE_LATER')
-  const [units, setUnits] = useState(action.type === 'edit-purchase' ? action.purchase.amount / game.buy_in : 1)
+  const [purchaseAmount, setPurchaseAmount] = useState(() =>
+    inputMoney(action.type === 'edit-purchase' ? action.purchase.amount : game.buy_in))
+  const amount = agorot(purchaseAmount)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const running = useRef(false)
@@ -52,7 +54,6 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
   const chipValue = ratio ? count === null ? null : chipEstimate(count, game.buy_in, ratio) : agorot(chips)
   const bitDebt = chipValue === null || !player ? 0 : Math.max(0, player.deferred - chipValue - (player.bit_received ?? 0))
   const nameField = action.type === 'add-player' || action.type === 'rename'
-  const buyInLimit = Math.floor(100_000_000_000 / game.buy_in)
   const confirmation = {
     'remove-player': 'השחקן וכל הרכישות שלו יימחקו.',
     'remove-purchase': 'הרכישה תימחק וסיכומי התשלום יעודכנו.',
@@ -70,7 +71,8 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
     setError('')
     try {
       const playerPath = player ? '/players/' + player.id : '/players'
-      const purchase = { amount: units * game.buy_in, method }
+      if (purchaseForm && !amount) validation('יש להזין סכום רכישה חיובי בשקלים.')
+      const purchase = { amount, method }
       const displayName = String(data.get('name') ?? '')
       async function create(path: string, body: unknown) {
         const signature = JSON.stringify(body)
@@ -136,12 +138,17 @@ export function ActionDialog({ action, game, mutate, close, onImport, onAdded, o
           </button>
         </> : nameField && <label>שם השחקן<input name="name" required maxLength={100} defaultValue={player?.name} autoFocus /></label>}
         {purchaseForm && <>
-          {action.type === 'add-player' && <p className="muted small">סכום כניסה</p>}
           <div className="stepper">
-            <button type="button" className="icon-button" onClick={() => setUnits(units - 1)} disabled={units <= 1} aria-label="הפחת כניסה"><Minus size={20} /></button>
-            <div aria-live="polite"><strong><Amount value={units * game.buy_in} /></strong><small>{units} {units === 1 ? 'כניסה' : 'כניסות'}</small></div>
-            <button type="button" className="icon-button" onClick={() => setUnits(units + 1)} disabled={units >= buyInLimit} aria-label="הוסף כניסה"><Plus size={20} /></button>
+            <button type="button" className="icon-button" onClick={() => setPurchaseAmount(inputMoney((amount ?? 0) - game.buy_in))}
+              disabled={(amount ?? 0) <= game.buy_in} aria-label="הפחת כניסה"><Minus size={20} /></button>
+            <label>סכום רכישה (₪)
+              <input name="purchase_amount" dir="ltr" inputMode="decimal" required value={purchaseAmount}
+                onChange={event => setPurchaseAmount(event.target.value)} />
+            </label>
+            <button type="button" className="icon-button" onClick={() => setPurchaseAmount(inputMoney((amount ?? 0) + game.buy_in))}
+              disabled={(amount ?? 0) + game.buy_in > 100_000_000_000} aria-label="הוסף כניסה"><Plus size={20} /></button>
           </div>
+          {ratio && <p className="muted small">סכום הרכישה צריך להתאים למספר שלם של ז׳יטונים.</p>}
           <MethodSelect value={method} change={setMethod} bit={Boolean(game.bit_group_url)} />
         </>}
         {isExit && <label>{ratio ? 'מספר ז׳יטונים ביציאה' : 'שווי הצ׳יפים בשקלים'}

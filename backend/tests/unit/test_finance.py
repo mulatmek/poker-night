@@ -8,8 +8,8 @@ from app.domain.finance import (
     PlayerFunds,
     balanced_chip_values,
     estimated_chip_value,
+    purchase_chips,
     totals,
-    valid_purchase,
 )
 from app.domain.settlement import Transfer, route_bit, settle
 
@@ -83,19 +83,11 @@ def test_discrepancies_are_rejected(final):
 
 
 @pytest.mark.parametrize(
-    "amount,buy_in,valid",
-    [
-        (0, 50, False),
-        (-50, 50, False),
-        (50, 0, False),
-        (50, 50, True),
-        (5001, 5000, False),
-        (725, 145, True),
-        (20, 43, False),
-    ],
+    "amount,buy_in,ratio,expected",
+    [(2500, 5000, 50, 25), (7500, 5000, 50, 75), (2501, 5000, 50, None), (100, 100, 3, 3)],
 )
-def test_purchase_multiples(amount, buy_in, valid):
-    assert valid_purchase(amount, buy_in) is valid
+def test_purchase_chips(amount, buy_in, ratio, expected):
+    assert purchase_chips(amount, buy_in, ratio) == expected
 
 
 @st.composite
