@@ -129,6 +129,17 @@ test('mobile RTL game with three sessions, returning player and balanced settlem
     await expect(player.getByText(/יצא /)).toBeVisible()
     await addPlayer(page, 'דני')
     await expect(viewer.getByRole('article', { name: 'דני (2)' })).toBeVisible()
+
+    await viewer.getByRole('button', { name: 'סיכום ביניים' }).click()
+    const liveSummary = viewer.getByRole('dialog', { name: 'סיכום ביניים' })
+    await liveSummary.getByRole('button', { name: 'העתק סיכום' }).click()
+    await expect(liveSummary.getByRole('status')).toHaveText('הועתק')
+    const copied = await viewer.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toContain('דני (יצא מהמשחק) — רכישות: 60 ₪')
+    expect(copied).toContain('דני (2) — רכישות: 30 ₪')
+    expect(copied).toContain('סך הרכישות במשחק: 90 ₪')
+    await liveSummary.getByRole('button', { name: 'סגור' }).click()
+
     await page.reload()
     await expect(page.getByText('מצב מנהל')).toBeVisible()
 

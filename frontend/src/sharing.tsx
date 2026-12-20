@@ -26,7 +26,33 @@ export function summaryText(game: Game) {
   ].join('\n')
 }
 
-export function ShareButtons({ text, label, native = false }: { text: string; label: string; native?: boolean }) {
+export function LiveGameSummary({ game, close }: { game: Game; close: () => void }) {
+  const players = game.players.map(player => {
+    const name = player.display_name + (player.status === 'EXITED' ? ' (יצא מהמשחק)' : '')
+    const payments = [
+      'מזומן: ' + money(player.cash),
+      ...(player.bit_paid ? ['bit: ' + money(player.bit_paid)] : []),
+      'לתשלום בסיום: ' + money(player.deferred),
+    ]
+    return `${name} — רכישות: ${money(player.purchased)} (${payments.join(', ')})`
+  })
+  const text = [
+    'סיכום ביניים — ' + game.name,
+    '',
+    ...(players.length ? players : ['אין שחקנים רשומים.']),
+    '',
+    'סך הרכישות במשחק: ' + money(game.totals.purchased),
+  ].join('\n')
+
+  return <Dialog title="סיכום ביניים" close={close}>
+    <label>סכומים לפי שחקן<textarea rows={8} value={text} readOnly /></label>
+    <ShareButtons key={text} text={text} label="העתק סיכום" copyOnly />
+  </Dialog>
+}
+
+export function ShareButtons({ text, label, native = false, copyOnly = false }: {
+  text: string; label: string; native?: boolean; copyOnly?: boolean
+}) {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   async function clipboard() {
@@ -49,12 +75,12 @@ export function ShareButtons({ text, label, native = false }: { text: string; la
   return <>
     <div className="share-buttons">
       <button className="button secondary" type="button" onClick={() => void clipboard()}>{notice ? <Check size={17} /> : <Copy size={17} />}{label}</button>
-      <a className="button primary" href={whatsappUrl(text)} target="_blank" rel="noreferrer"><MessageCircle size={17} /> שתף בוואטסאפ</a>
-      {native && typeof navigator.share === 'function' && <button className="button secondary" type="button" onClick={() => void share()}><Share2 size={17} /> שיתוף</button>}
+      {!copyOnly && <a className="button primary" href={whatsappUrl(text)} target="_blank" rel="noreferrer"><MessageCircle size={17} /> שתף בוואטסאפ</a>}
+      {!copyOnly && native && typeof navigator.share === 'function' && <button className="button secondary" type="button" onClick={() => void share()}><Share2 size={17} /> שיתוף</button>}
     </div>
     <p role="status" className="copy-status">{notice}</p>
     <ErrorMessage error={error} />
-    {error && <textarea value={text} readOnly aria-label="טקסט להעתקה" />}
+    {error && !copyOnly && <textarea value={text} readOnly aria-label="טקסט להעתקה" />}
   </>
 }
 

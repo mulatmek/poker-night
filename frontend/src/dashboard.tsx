@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Banknote, Check, ChevronDown, Clock3, Coins, CreditCard, Ellipsis, Flag, LogOut, Plus,
+  Banknote, Check, ChevronDown, Clock3, Coins, CreditCard, Ellipsis, FileText, Flag, LogOut, Plus,
   MessageCircle, Share2, Spade, Timer, Trash2, UserPlus, UsersRound, Wallet,
 } from 'lucide-react'
 import { ActionDialog, type Action } from './actions'
@@ -10,7 +10,7 @@ import type { Contact } from './contacts'
 import { jerusalem } from './format'
 import { HandoffDialog } from './handoff'
 import { MessagePreview } from './messagePreview'
-import { GameLink } from './sharing'
+import { GameLink, LiveGameSummary } from './sharing'
 import type { Game, MessageType, Player, Status } from './types'
 import { Amount, methodLabels } from './ui'
 import type { Mutate, ReadGame } from './useGame'
@@ -126,6 +126,7 @@ function PlayerCard({ player, buyIn, admin, managesGame = false, handingOff = fa
 export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; read: ReadGame }) {
   const [dialog, setDialog] = useState<{ action: Action; snapshot: Game; key: number }>()
   const [invite, setInvite] = useState<'link' | 'invitation' | 'status'>()
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const [queued, setQueued] = useState<Contact[]>([])
   const [editContact, setEditContact] = useState<string>()
@@ -174,6 +175,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
           {game.chips_per_buy_in && <span>· {game.chips_per_buy_in.toLocaleString('he-IL')} ז׳יטונים</span>}</p>
       </div>
       <div className="game-actions">
+        {status === 'ACTIVE' && <button className="button secondary" type="button" onClick={() => setSummaryOpen(true)}><FileText size={18} /> סיכום ביניים</button>}
         <button className="button secondary" type="button" onClick={() => setInvite(admin ? 'invitation' : 'link')}><Share2 size={18} /> שתף משחק</button>
         {admin && <button className="button secondary" type="button" onClick={() => setInvite('status')}><MessageCircle size={18} /> שתף בקבוצת וואטסאפ</button>}
         {(admin || status === 'COMPLETED') && <a className="button primary" href={'/game/' + game.id + '/settlement'}><Flag size={18} /> {status === 'COMPLETED' ? 'סיכום משחק' : 'סיים משחק'}</a>}
@@ -232,6 +234,7 @@ export function Dashboard({ game, mutate, read }: { game: Game; mutate: Mutate; 
     {admin && preview && previewPlayer && <MessagePreview game={game} player={previewPlayer} initial={preview.type} mutate={mutate} read={read}
       close={() => { setPreview(undefined); if (preview.fromAdd) nextContact() }} />}
     {invite === 'link' && <GameLink game={game} close={() => setInvite(undefined)} />}
+    {summaryOpen && status === 'ACTIVE' && <LiveGameSummary game={game} close={() => setSummaryOpen(false)} />}
     {admin && invite && invite !== 'link' && <MessagePreview game={game} initial={invite} mutate={mutate} read={read} close={() => setInvite(undefined)} />}
   </main>
 }
