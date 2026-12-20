@@ -118,9 +118,16 @@ test('mobile RTL game with three sessions, returning player and balanced settlem
     await expect(viewer.getByRole('article', { name: 'דני', exact: true })).toBeVisible({ timeout: 4500 })
     const player = page.getByRole('article', { name: 'דני', exact: true })
     await expect(player).toBeVisible()
+    await viewer.getByRole('button', { name: 'סיכום ביניים' }).click()
+    const liveSummary = viewer.getByRole('dialog', { name: 'סיכום ביניים' })
+    const copySummary = liveSummary.getByRole('button', { name: 'העתק סיכום' })
+    await copySummary.focus()
+
     await player.getByRole('button', { name: 'רכישה נוספת עבור דני' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'אישור', exact: true }).click()
     await expect(player.getByText('2 כניסות')).toBeVisible()
+    await expect(liveSummary.getByLabel('סכומים לפי שחקן')).toHaveValue(/דני — רכישות: 60 ₪/)
+    await expect(copySummary).toBeFocused()
 
     await player.getByRole('button', { name: 'יציאה', exact: true }).click()
     await page.getByLabel('מספר ז׳יטונים ביציאה').fill('10')
@@ -129,6 +136,15 @@ test('mobile RTL game with three sessions, returning player and balanced settlem
     await expect(player.getByText(/יצא /)).toBeVisible()
     await addPlayer(page, 'דני')
     await expect(viewer.getByRole('article', { name: 'דני (2)' })).toBeVisible()
+
+    await copySummary.click()
+    await expect(liveSummary.getByRole('status')).toHaveText('הועתק')
+    const copied = await viewer.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toContain('דני (יצא מהמשחק) — רכישות: 60 ₪')
+    expect(copied).toContain('דני (2) — רכישות: 30 ₪')
+    expect(copied).toContain('סך הרכישות במשחק: 90 ₪')
+    await liveSummary.getByRole('button', { name: 'סגור' }).click()
+
     await page.reload()
     await expect(page.getByText('מצב מנהל')).toBeVisible()
 
