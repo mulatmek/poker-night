@@ -46,24 +46,21 @@ export function LiveGameSummary({ game, close }: { game: Game; close: () => void
 
   return <Dialog title="סיכום ביניים" close={close}>
     <label>סכומים לפי שחקן<textarea rows={8} value={text} readOnly /></label>
-    <ShareButtons key={text} text={text} label="העתק סיכום" copyOnly />
+    <ShareButtons text={text} label="העתק סיכום" copyOnly />
   </Dialog>
 }
 
 export function ShareButtons({ text, label, native = false, copyOnly = false }: {
   text: string; label: string; native?: boolean; copyOnly?: boolean
 }) {
-  const [notice, setNotice] = useState('')
-  const [error, setError] = useState('')
+  const [feedback, setFeedback] = useState<{ text: string; copied: boolean }>()
+  const notice = feedback?.text === text && feedback.copied ? 'הועתק' : ''
+  const error = feedback?.text === text && !feedback.copied
+    ? 'ההעתקה נכשלה. אפשר לסמן ולהעתיק את הטקסט ידנית.' : ''
   async function clipboard() {
-    setNotice('')
-    setError('')
-    try {
-      if (!(await copy(text))) throw new Error()
-      setNotice('הועתק')
-    } catch {
-      setError('ההעתקה נכשלה. אפשר לסמן ולהעתיק את הטקסט ידנית.')
-    }
+    setFeedback(undefined)
+    const copied = await copy(text).catch(() => false)
+    setFeedback({ text, copied })
   }
   async function share() {
     try {
